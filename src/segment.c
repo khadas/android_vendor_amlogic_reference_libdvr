@@ -8,6 +8,7 @@
 #include <errno.h>
 #include "dvr_types.h"
 #include "segment.h"
+#include "dvr_indexer.h"
 
 #define MAX_SEGMENT_FD_COUNT (128)
 #define MAX_SEGMENT_PATH_SIZE (DVR_MAX_LOCATION_SIZE + 32)
@@ -20,6 +21,10 @@
 #define IDX_FILE_SYNC_TIME    (10)//10*PCR_RECORD_INTERVAL_MS
 #define TS_FILE_SYNC_TIME     (9)//9*PCR_RECORD_INTERVAL_MS
 
+typedef struct {
+   uint64_t pts;
+   uint64_t offset;
+} idx_t;
 
 /**\brief Segment context*/
 typedef struct {
@@ -317,9 +322,16 @@ int segment_update_pts_force(Segment_Handle_t handle, uint64_t pts, loff_t offse
 
 int segment_update_pts(Segment_Handle_t handle, uint64_t pts, loff_t offset)
 {
+  return segment_update_pts_with_index(handle, pts, offset, NULL);
+}
+
+int segment_update_pts_with_index(Segment_Handle_t handle, uint64_t pts, loff_t offset, dvr_indexer_pusi_t *pusi)
+{
   Segment_Context_t *p_ctx;
   char buf[256];
   int record_diff = 0;
+  uint64_t time = 0;
+  int first = 0;
 
   p_ctx = (Segment_Context_t *)handle;
   DVR_RETURN_IF_FALSE(p_ctx);
@@ -333,7 +345,8 @@ int segment_update_pts(Segment_Handle_t handle, uint64_t pts, loff_t offset)
   memset(buf, 0, sizeof(buf));
   if (p_ctx->last_pts == ULLONG_MAX) {
     /*Last pts is init value*/
-    sprintf(buf, "{time=%llu, offset=%lld}", pts - p_ctx->first_pts, offset);
+    time = pts - p_ctx->first_pts;
+    first = 1;
     p_ctx->cur_time = pts - p_ctx->first_pts;
   } else {
     if (!p_ctx->force_sysclock) {
@@ -371,12 +384,26 @@ int segment_update_pts(Segment_Handle_t handle, uint64_t pts, loff_t offset)
        * time. Please refer to SWPL-75327*/
       p_ctx->cur_time = pts - p_ctx->first_pts;
     }
-    sprintf(buf, "\n{time=%llu, offset=%lld}", p_ctx->cur_time, offset);
+    time = p_ctx->cur_time;
   }
 
   record_diff = pts - p_ctx->last_record_pts;
-  if (strlen(buf) > 0 &&
-      (record_diff > PCR_RECORD_INTERVAL_MS || p_ctx->last_record_pts == ULLONG_MAX)){
+  if (pusi || record_diff > PCR_RECORD_INTERVAL_MS || p_ctx->last_record_pts == ULLONG_MAX) {
+    if (pusi) {
+      if (first) {
+        first = 0;
+        sprintf(buf, "{time=%llu, pts=%llx, f=%x, offset=%lld}", time, pusi->pts, pusi->flags, offset);
+      } else {
+        sprintf(buf, "\n{time=%llu, pts=%llx, f=%x, offset=%lld}", time, pusi->pts, pusi->flags, offset);
+      }
+    } else {
+      if (first) {
+        first = 0;
+        sprintf(buf, "{time=%llu, offset=%lld}", time, offset);
+      } else {
+        sprintf(buf, "\n{time=%llu, offset=%lld}", time, offset);
+      }
+    }
     fputs(buf, p_ctx->index_fp);
     fflush(p_ctx->index_fp);
     p_ctx->time++;
@@ -467,6 +494,31 @@ loff_t segment_seek(Segment_Handle_t handle, uint64_t time, int block_size)
   }
   DVR_INFO("seek error line [%d]", line);
   return DVR_FAILURE;
+}
+
+//read <count> data from offset, do nothing if <full> set but <count> not satisfied
+ssize_t segment_read_offset(Segment_Handle_t handle, loff_t offset, void *buf, size_t count, int full)
+{
+  Segment_Context_t *p_ctx;
+  ssize_t len;
+  loff_t ret;
+
+  p_ctx = (Segment_Context_t *)handle;
+  DVR_RETURN_IF_FALSE(p_ctx);
+  DVR_RETURN_IF_FALSE(buf);
+  DVR_RETURN_IF_FALSE(p_ctx->ts_fd != -1);
+
+  if (full) {
+    DVR_RETURN_IF_FALSE((ret = lseek(p_ctx->ts_fd, 0, SEEK_END)) != -1);
+
+    if ((offset + count) > ret)
+      return 0;
+  }
+
+  DVR_RETURN_IF_FALSE((ret = lseek(p_ctx->ts_fd, offset, SEEK_SET)) != -1);
+
+  len = read(p_ctx->ts_fd, buf, count);
+  return len;
 }
 
 loff_t segment_tell_position(Segment_Handle_t handle)

@@ -18,6 +18,12 @@
 #include "dvr_playback.h"
 #include "am_crypt.h"
 
+#include "dvr_indexer_playback.h"
+#include "dvr_indexer_playback_inner.h"
+#include "dvr_segment.h"
+
+#define DEBUG_CRYPT 1
+
 #define PB_LOG_TAG "libdvr-playback"
 #define DVR_PB_DEBUG(...) DVR_LOG_PRINT(LOG_LV_DEBUG, PB_LOG_TAG, __VA_ARGS__)
 #define DVR_PB_INFO(...) DVR_LOG_PRINT(LOG_LV_INFO, PB_LOG_TAG, __VA_ARGS__)
@@ -66,6 +72,7 @@ static uint32_t dvr_playback_calculate_last_valid_segment(
 static int get_effective_tsplayer_delay_time(DVR_Playback_t* playback, int *time);
 static int _dvr_get_play_cur_time(DVR_PlaybackHandle_t handle, uint64_t *id);
 
+static int _dvr_playback_fffb_replay_ext(DVR_PlaybackHandle_t handle, int indexer_mode);
 
 
 static char* _cmd_toString(int cmd)
@@ -246,6 +253,8 @@ void _dvr_tsplayer_callback(void *user_data, am_tsplayer_event *event)
     DVR_PB_WARN("play is invalid in %s",__func__);
     return;
   }
+
+  int inner_type = 0;
   switch (event->type) {
     case AM_TSPLAYER_EVENT_TYPE_FIRST_FRAME:
       DVR_PB_INFO("Received AM_TSPLAYER_EVENT_TYPE_FIRST_FRAME");
@@ -268,14 +277,23 @@ void _dvr_tsplayer_callback(void *user_data, am_tsplayer_event *event)
         play->seek_pause = DVR_FALSE;
       }
       break;
+    case AM_TSPLAYER_EVENT_TYPE_FFFB_VIDEO_TIMESTAMP:
+      DVR_PB_INFO("Received AM_TSPLAYER_EVENT_TYPE_FFFB_VIDEO_TIMESTAMP");
+      play->first_frame = 1;
+      play->seek_pause = DVR_FALSE;
+      inner_type = 1;
+      break;
     default:
       break;
   }
-  if (play->player_callback_func == NULL) {
-    DVR_PB_WARN("play callback function %p is invalid",play->player_callback_func);
-    return;
+
+  if (!inner_type) {
+    if (play->player_callback_func == NULL) {
+      DVR_PB_WARN("play callback function %p is invalid",play->player_callback_func);
+      return;
+    }
+    play->player_callback_func(play->player_callback_userdata, event);
   }
-  play->player_callback_func(play->player_callback_userdata, event);
 }
 
 //convert video and audio fmt
@@ -743,6 +761,200 @@ retry:
   return ret;
 }
 
+static int change_to_segment_locked(void *playback, uint64_t seg_id)
+{
+  DVR_Playback_t *player = (DVR_Playback_t *)playback;
+  Segment_OpenParams_t  params;
+  int ret = 0;
+
+  if (player->cur_segment_id == seg_id)
+    return ret;
+
+  DVR_PlaybackSegmentInfo_t *segment;
+  int found = 0;
+
+retry:
+
+  found = 0;
+
+  list_for_each_entry(segment, &player->segment_list, head) {
+    if (segment->segment_id == seg_id) {
+      found = 1;
+      break;
+    }
+  }
+
+  if (!found) {
+    DVR_PB_INFO("not found segment info, id:%lld", seg_id);
+    return -1;
+  }
+
+  /*deal the last_seg_xxx*/
+  player->last_segment_id = player->cur_segment_id;
+  if (player->segment_handle)
+    player->last_segment_total = segment_tell_total_time(player->segment_handle);
+  player->last_segment.segment_id = player->cur_segment.segment_id;
+  player->last_segment.flags = player->cur_segment.flags;
+  memcpy(player->last_segment.location, player->cur_segment.location, DVR_MAX_LOCATION_SIZE);
+  memcpy(&player->last_segment.pids, &player->cur_segment.pids, sizeof(DVR_PlaybackPids_t));
+
+  //get segment info
+  player->segment_is_open = DVR_TRUE;
+  player->cur_segment_id = segment->segment_id;
+  player->cur_segment.segment_id = segment->segment_id;
+  player->cur_segment.flags = segment->flags;
+  memcpy(player->cur_segment.location, segment->location, DVR_MAX_LOCATION_SIZE);
+  memcpy(&player->cur_segment.pids, &segment->pids, sizeof(DVR_PlaybackPids_t));
+
+  DVR_PB_INFO(">>> change_to_seg: flags:%#x id:%lld", segment->flags, segment->segment_id);
+
+  if (player->segment_handle != NULL) {
+    DVR_PB_INFO("close segment");
+    segment_close(player->segment_handle);
+    player->segment_handle = NULL;
+  }
+
+  memset((void*)&params,0,sizeof(params));
+  memcpy(params.location, player->cur_segment.location, DVR_MAX_LOCATION_SIZE);
+  params.segment_id = (uint64_t)player->cur_segment.segment_id;
+  params.mode = SEGMENT_MODE_READ;
+
+  ret = segment_open(&params, &(player->segment_handle));
+  if (ret == DVR_FAILURE) {
+    DVR_PB_INFO(">>> change_to_seg: open segment error");
+    goto retry;
+  }
+
+  // Keep the start segment_id when the first segment_open is called during a playback
+  if (player->first_start_id == UINT64_MAX)
+    player->first_start_id = player->cur_segment.segment_id;
+
+  pthread_mutex_unlock(&player->segment_lock);
+  int total = _dvr_get_end_time((DVR_PlaybackHandle_t)player);
+  pthread_mutex_lock(&player->segment_lock);
+  player->dur = total;
+
+  player->con_spe.ply_dur = 0;
+  player->con_spe.ply_sta = 0;
+  player->con_spe.sys_dur = 0;
+  player->con_spe.sys_sta = 0;
+
+  return ret;
+}
+
+static int request_segment_data_locked(void *playback, uint64_t iseg, loff_t offset, void *buf, size_t size, int full)
+{
+  DVR_Playback_t *player = (DVR_Playback_t *)playback;
+
+  int ret = change_to_segment_locked(playback, iseg);
+
+  if (ret == 0)
+    ret = segment_read_offset(player->segment_handle, offset, buf, size, full);
+
+  return (ret < 0)? 0 : ret;
+}
+
+/*ret: UINT64_MAX or seg_id*/
+static uint64_t segment_ready_locked(void *playback, uint64_t iseg, int dir/*-1/0/1*/) {
+
+  DVR_Playback_t *player = (DVR_Playback_t *) playback;
+  DVR_PlaybackSegmentInfo_t *segment = NULL;
+  DVR_PlaybackSegmentInfo_t *pre_segment = NULL;
+
+  #define ERR (UINT64_MAX)
+
+  if (player == NULL) {
+    DVR_PB_INFO(" player is NULL");
+    return ERR;
+  }
+
+  int found_iseg = 0;
+  // This error is suppressed as the macro code is picked from kernel.
+  // prefetch() here incurring self_assign is used to avoid some compiling
+  // warnings.
+  // coverity[self_assign]
+  list_for_each_entry(segment, &player->segment_list, head)
+  {
+    if (segment->segment_id == iseg) {
+      if (dir < 0) {
+        if (pre_segment)
+          return pre_segment->segment_id;
+        else
+          return ERR;
+      } else if (dir > 0) {
+        found_iseg = 1;
+        continue;
+      } else {//dir==0, return iseg as found
+        return iseg;
+      }
+
+    } else if (found_iseg) {
+      return segment->segment_id;
+    }
+
+    pre_segment = segment;
+  }
+  return ERR;
+}
+
+static uint64_t segment_ready(void *playback, uint64_t iseg, int dir)
+{
+  uint64_t ret;
+  DVR_Playback_t *player = (DVR_Playback_t *)playback;
+  pthread_mutex_lock(&player->segment_lock);
+  ret = segment_ready_locked(playback, iseg, dir);
+  pthread_mutex_unlock(&player->segment_lock);
+  return ret;
+}
+
+/*ret: 1:changed, 0:not changed, -1:disappeared*/
+static int segment_changed_locked(void *playback, uint64_t iseg, uint32_t last_dur) {
+
+  DVR_Playback_t *player = (DVR_Playback_t *) playback;
+  DVR_PlaybackSegmentInfo_t *segment = NULL;
+  DVR_PlaybackSegmentInfo_t *pre_segment = NULL;
+
+  if (player == NULL) {
+    DVR_PB_INFO(" player is NULL");
+    return -1;
+  }
+
+  int found_iseg = 0;
+  // This error is suppressed as the macro code is picked from kernel.
+  // prefetch() here incurring self_assign is used to avoid some compiling
+  // warnings.
+  // coverity[self_assign]
+  list_for_each_entry(segment, &player->segment_list, head)
+  {
+    if (segment->segment_id == iseg) {
+        found_iseg = 1;
+        break;
+    }
+  }
+
+  if (found_iseg) {
+    if (segment->duration == last_dur)
+      return 0;
+    else {
+      DVR_PB_INFO("yyy seg:%lld:%d, chk:%lld:%d",
+          segment->segment_id, segment->duration, iseg, last_dur);
+      return 1;
+    }
+  }
+
+  //segment gone
+  return -1;
+}
+
+static int segment_changed(void *playback, uint64_t iseg, uint32_t last_dur)
+{
+  int ret;
+  DVR_Playback_t *player = (DVR_Playback_t *)playback;
+  pthread_mutex_lock(&player->segment_lock);
+  ret = segment_changed_locked(playback, iseg, last_dur);
+  pthread_mutex_unlock(&player->segment_lock);
+  return ret;
+}
 //open next segment to play,if reach list end return errro.
 static int _dvr_open_segment(DVR_PlaybackHandle_t handle, uint64_t segment_id)
 {
@@ -992,12 +1204,146 @@ static DVR_Bool_t _dvr_pauselive_decode_success(DVR_PlaybackHandle_t handle) {
     return DVR_FALSE;
   }
 }
+
+static int data_decrypt(void *playback, dvr_io_t *io, DVR_CryptoParams_t *crypto_params)
+{
+  DVR_Playback_t *player = (DVR_Playback_t *)playback;
+  int ret = 0;
+
+  if (player->dec_func) {
+
+    io->out = io->out_size = io->out_type = 0;
+
+    if ((crypto_params->offset % (player->openParams.block_size)) != 0) {
+      DVR_PB_INFO("offset is not block_size %d", player->openParams.block_size);
+    }
+
+    crypto_params->input_buffer.addr = io->in;
+    crypto_params->input_buffer.size = io->in_size;
+    crypto_params->input_buffer.type = io->in_type;
+
+    if (player->is_secure_mode) {
+        crypto_params->output_buffer.type = DVR_BUFFER_TYPE_SECURE;
+        crypto_params->output_buffer.addr = (size_t)player->secure_buffer;
+        crypto_params->output_buffer.size = player->dec_buf.size;
+        ret = player->dec_func(crypto_params, player->dec_userdata);
+        io->out = (size_t)player->secure_buffer;
+        io->out_type = TS_INPUT_BUFFER_TYPE_SECURE;
+        if (ret != DVR_SUCCESS) {
+          DVR_PB_INFO("decrypt failed");
+        }
+        io->out_size = crypto_params->output_size;
+    } else {  // only for NAGRA
+        crypto_params->output_buffer.type = crypto_params->input_buffer.type;
+        crypto_params->output_buffer.addr = player->dec_buf.addr;
+        crypto_params->output_buffer.size = crypto_params->input_buffer.size;
+        ret = player->dec_func(crypto_params, player->dec_userdata);
+        io->out = crypto_params->output_buffer.addr;
+        io->out_size = crypto_params->output_buffer.size;
+        io->out_type = TS_INPUT_BUFFER_TYPE_NORMAL;
+        if (ret != DVR_SUCCESS) {
+          DVR_PB_INFO("decrypt failed");
+        }
+    }
+
+  } else if (player->cryptor) {
+
+    io->out = io->out_size = io->out_type = 0;
+
+    //demo cryptor
+    int len = io->in_size;
+    am_crypt_demo_crypt(player->cryptor, (uint8_t *)player->dec_buf.addr, (uint8_t *)io->in, &len, 1);
+    io->out = player->dec_buf.addr;
+    io->out_size = len;
+    io->out_type = TS_INPUT_BUFFER_TYPE_NORMAL;
+
+  } else {
+#if 0
+    //no cryptor, copy only
+    if (io->out && io->out != io->in) {
+      size_t out_size = (io->in_size > io->out_size)? io->out_size : io->in_size;
+      memcpy((void *)io->out, (void *)io->in, out_size);
+      io->out_size = out_size;
+      io->out_type = io->in_type;
+    }
+#else
+    io->out = io->in;
+    io->out_size = io->in_size;
+    io->out_type = io->in_size;
+#endif
+  }
+  return ret;
+}
+
+static int dvr_playback_fffb_start(DVR_Playback_t *player, DVR_PlaybackSegmentInfo_t *seg, int time_offset)
+{
+  dvr_mutex_lock(&player->lock);
+
+  if (!player->fffb_started) {
+
+    player->fffb_ctx.speed = player->speed;
+    player->fffb_ctx.seg_location = seg? seg->location : player->cur_segment.location;
+    player->fffb_ctx.block_size = (player->openParams.block_size > 0)? player->openParams.block_size : 0;
+    player->fffb_ctx.playback = player;
+    player->fffb_ctx.request_segment_data = request_segment_data_locked;
+    player->fffb_ctx.segment_ready = segment_ready;
+    player->fffb_ctx.segment_changed = segment_changed;
+
+    //start fffb indexer
+    dvr_indexer_playback_fffb_start(&player->fffb_ctx,
+        player->cur_segment_id,
+        (time_offset == -1)? _dvr_get_cur_time(player) : time_offset);
+
+    //start fffb player
+    _dvr_playback_fffb_replay_ext((DVR_PlaybackHandle_t)player, 1);
+
+    player->fffb_started = 1;
+
+  } else {
+    player->fffb_ctx.speed = player->speed;
+  }
+
+  dvr_mutex_unlock(&player->lock);
+  return 0;
+}
+
+static int _playback_fffb_action_reached_begin(DVR_Playback_t *player)
+{
+#ifdef FOR_OTT_49490
+  DVR_PlaybackSpeed_t normal_speed = {PLAYBACK_SPEED_X1,0};
+  DVR_PB_INFO("Change to normal speed due to FB reaching beginning");
+  dvr_playback_set_speed((DVR_PlaybackHandle_t)player,normal_speed);
+
+  {
+    DVR_Play_Notify_t notify;
+    memset(&notify, 0 , sizeof(DVR_Play_Notify_t));
+    notify.event = DVR_PLAYBACK_EVENT_TIMESHIFT_FR_REACHED_BEGIN;
+    _dvr_playback_sent_event((DVR_PlaybackHandle_t)player, notify.event, &notify, 0);
+  }
+#else
+  DVR_PB_INFO("Change to pause due to FB reaching beginning");
+  dvr_playback_pause((DVR_PlaybackHandle_t)player, DVR_FALSE);
+#endif
+
+  {
+    //reset file pos to make the status satisfied.
+    segment_seek(player->segment_handle, 0, 0);
+
+    DVR_Play_Notify_t notify;
+    memset(&notify, 0 , sizeof(DVR_Play_Notify_t));
+    notify.event = DVR_PLAYBACK_EVENT_REACHED_BEGIN;
+    _dvr_playback_sent_event((DVR_PlaybackHandle_t)player, DVR_PLAYBACK_EVENT_REACHED_BEGIN, &notify, DVR_TRUE);
+    DVR_PB_INFO("*******************send begin event  speed [%f] cur [%d]",
+        player->speed, _dvr_get_cur_time((DVR_PlaybackHandle_t)player));
+  }
+
+  return 0;
+}
+
 static void* _dvr_playback_thread(void *arg)
 {
   DVR_Playback_t *player = (DVR_Playback_t *) arg;
   //int need_open_segment = 1;
-  am_tsplayer_input_buffer     input_buffer;
-  am_tsplayer_input_buffer     dec_bufs;
   int ret = DVR_SUCCESS;
 
   #define MAX_REACHEND_TIMEOUT (3000)
@@ -1005,23 +1351,37 @@ static void* _dvr_playback_thread(void *arg)
   int cache_time = 0;
   int check_no_data_time = 4;
   int buf_len = player->openParams.block_size > 0 ? player->openParams.block_size : (256 * 1024);
-  DVR_Bool_t b_writed_whole_block = player->openParams.block_size > 0 ? DVR_TRUE:DVR_FALSE;
+  DVR_Bool_t b_write_whole_block = player->openParams.block_size > 0 ? DVR_TRUE:DVR_FALSE;
   int first_write = 0;
   int dec_buf_size = buf_len + 188;
   int real_read = 0;
   DVR_Bool_t goto_rewrite = DVR_FALSE;
   int read = 0;
+  am_tsplayer_input_buffer input_buffer;
 
   prctl(PR_SET_NAME,"DvrPlayback");
 
   const uint64_t write_timeout_ms = (uint64_t)dvr_prop_read_int("vendor.tv.libdvr.writetm",50);
-  const int timeout = dvr_prop_read_int("vendor.tv.libdvr.waittm",200);
+  int timeout = dvr_prop_read_int("vendor.tv.libdvr.waittm", player->indexer_mode ? 50 : 200);
 
   if (player->is_secure_mode) {
     if (dec_buf_size > player->secure_buffer_size) {
       DVR_PB_INFO("playback blocksize too large");
       return NULL;
     }
+  }
+
+  #define MAX_DEC_OUT_SIZE (188 * 1024 * 4)
+  if (!(player->play_flag & DVR_PLAYBACK_FLAG_BLOCKDEC)
+      && !player->dec_func
+      && player->indexer_mode
+      && buf_len < MAX_DEC_OUT_SIZE) {
+
+    DVR_PB_INFO("block_size(not block mode) is too small for indexer mode, adjusted from %#x to %#x",
+        buf_len, MAX_DEC_OUT_SIZE);
+
+    buf_len = dec_buf_size = MAX_DEC_OUT_SIZE;
+    dec_buf_size += 188;
   }
 
   uint8_t *buf = malloc(buf_len);
@@ -1032,14 +1392,14 @@ static void* _dvr_playback_thread(void *arg)
   input_buffer.buf_type = TS_INPUT_BUFFER_TYPE_NORMAL;
   input_buffer.buf_size = 0;
 
-  dec_bufs.buf_data = malloc(dec_buf_size);
-  if (!dec_bufs.buf_data) {
+  player->dec_buf.addr = (size_t)malloc(dec_buf_size);
+  if (!player->dec_buf.addr) {
     DVR_PB_INFO("Malloc dec buffer failed");
     free(buf);
     return NULL;
   }
-  dec_bufs.buf_type = TS_INPUT_BUFFER_TYPE_NORMAL;
-  dec_bufs.buf_size = dec_buf_size;
+  player->dec_buf.size = dec_buf_size;
+  player->dec_buf.type = DVR_BUFFER_TYPE_NORMAL;
 
   if (player->segment_is_open == DVR_FALSE) {
     ret = _change_to_next_segment((DVR_PlaybackHandle_t)player);
@@ -1049,12 +1409,13 @@ static void* _dvr_playback_thread(void *arg)
     if (buf != NULL) {
       free(buf);
     }
-    free(dec_bufs.buf_data);
+    free((void *)player->dec_buf.addr);
+    player->dec_buf.size = 0;
     DVR_PB_INFO("get segment error");
     return NULL;
   }
-  DVR_PB_INFO("--player->vendor %d,player->has_video[%d] bufsize[0x%x]whole block[%d]",
-                player->vendor, player->has_video, buf_len, b_writed_whole_block);
+  DVR_PB_INFO("--player->vendor %d,player->has_video[%d] bufsize[0x%x]whole block[%d] play_flags[%#x]",
+                player->vendor, player->has_video, buf_len, b_write_whole_block, player->play_flag);
   //get play statue not here,send ok event when vendor is aml or only audio channel if not send ok event
   if (((player->first_trans_ok == DVR_FALSE) && (player->vendor == DVR_PLAYBACK_VENDOR_AML) ) ||
     (player->first_trans_ok == DVR_FALSE && player->has_video == DVR_FALSE)) {
@@ -1127,6 +1488,8 @@ static void* _dvr_playback_thread(void *arg)
       }
     }
 
+    // =================== Stat Logic ================
+
     #define __IS_SPEED() \
       (player->cmd.cur_cmd == DVR_PLAYBACK_CMD_FF \
       || player->cmd.cur_cmd == DVR_PLAYBACK_CMD_FB \
@@ -1172,9 +1535,7 @@ static void* _dvr_playback_thread(void *arg)
             DVR_PB_INFO("clear first frame value-------");
             player->first_frame = 0;
           }
-        } else if (player->cmd.cur_cmd == DVR_PLAYBACK_CMD_FF
-                || player->cmd.cur_cmd == DVR_PLAYBACK_CMD_FB
-                ||player->speed > FF_SPEED ||player->speed < FB_SPEED) {
+        } else if (__IS_SPEED()) {
             //restart play stream if speed > 2
             if (player->state == DVR_PLAYBACK_STATE_PAUSE) {
               DVR_PB_INFO("fffb pause state----speed[%f] fffb cur[%u] cur sys[%u] [%s] [%u]",
@@ -1190,22 +1551,42 @@ static void* _dvr_playback_thread(void *arg)
               DVR_PB_DEBUG("unlock---");
               dvr_mutex_unlock(&player->lock);
               continue;
-            } else if (_dvr_time_getClock() < player->next_fffb_time) {
-              DVR_PB_INFO("fffb timeout-to pause video---speed[%f] fffb cur[%u] cur sys[%u] [%s] [%u]",
-                            player->speed,
-                            player->fffb_current,
-                            _dvr_time_getClock(),
-                            _dvr_playback_state_toString(player->state),
-                            player->next_fffb_time);
-              //used timeout wait need lock first,so we unlock and lock
-              //dvr_mutex_unlock(&player->lock);
-              //dvr_mutex_lock(&player->lock);
-              AmTsPlayer_pauseVideoDecoding(player->handle);
-              _dvr_playback_timeoutwait((DVR_PlaybackHandle_t)player, timeout);
-              DVR_PB_DEBUG("unlock---");
-              dvr_mutex_unlock(&player->lock);
-              continue;
+            } else {
+              uint32_t now = _dvr_time_getClock();
+              if (now < player->next_fffb_time) {
+                //jump wait
+
+                if (player->indexer_mode) {
+
+                  dvr_playback_fffb_start(player, NULL, -1);
+
+                  int ret = dvr_indexer_playback_fffb_step(&player->fffb_ctx);
+                  if (ret == 1) {
+                    //hit, new inject
+                    real_read = 0;
+                  } else if (ret == -2 && IS_FB(player->speed)) {
+                    _playback_fffb_action_reached_begin(player);
+                  }
+
+                } else {
+                  DVR_PB_INFO("fffb timeout-to pause video---speed[%f] fffb cur[%u] cur sys[%u] [%s] [%u]",
+                                player->speed,
+                                player->fffb_current,
+                                _dvr_time_getClock(),
+                                _dvr_playback_state_toString(player->state),
+                                player->next_fffb_time);
+                  //used timeout wait need lock first,so we unlock and lock
+                  //dvr_mutex_unlock(&player->lock);
+                  //dvr_mutex_lock(&player->lock);
+                  AmTsPlayer_pauseVideoDecoding(player->handle);
+                  _dvr_playback_timeoutwait((DVR_PlaybackHandle_t)player, timeout);
+                  DVR_PB_DEBUG("unlock---");
+                  dvr_mutex_unlock(&player->lock);
+                  continue;
+                }
+              }
             }
+
             DVR_PB_INFO("fffb play-------speed[%f][%d][%d][%s][%d]",
                         player->speed,
                         goto_rewrite,
@@ -1213,15 +1594,36 @@ static void* _dvr_playback_thread(void *arg)
                         _dvr_playback_state_toString(player->state),
                         player->cmd.cur_cmd);
             goto_rewrite = DVR_FALSE;
-            real_read = 0;
+            if (!player->indexer_mode)
+              real_read = 0;
             player->play_flag = player->play_flag & (~DVR_PLAYBACK_STARTED_PAUSEDLIVE);
             player->first_frame = 0;
-            DVR_PB_INFO("unlock---");
-            dvr_mutex_unlock(&player->lock);
 
-            _dvr_playback_fffb((DVR_PlaybackHandle_t)player);
-            DVR_PB_DEBUG("lock---");
-            dvr_mutex_lock(&player->lock);
+            //jump now
+
+            if (player->indexer_mode) {
+
+              dvr_playback_fffb_start(player, NULL, -1);
+
+              int ret = dvr_indexer_playback_fffb_step(&player->fffb_ctx);
+              if (ret == 1) {
+                //hit, new inject
+                real_read = 0;
+              } else if (ret == -2 && IS_FB(player->speed)) {
+                _playback_fffb_action_reached_begin(player);
+              }
+
+            } else {
+
+              DVR_PB_INFO("unlock---");
+              dvr_mutex_unlock(&player->lock);
+
+              _dvr_playback_fffb((DVR_PlaybackHandle_t)player);
+
+              DVR_PB_DEBUG("lock---");
+              dvr_mutex_lock(&player->lock);
+            }
+
             player->fffb_play = DVR_FALSE;
         } else if(player->state == DVR_PLAYBACK_STATE_PAUSE) {
             //on pause state,user seek to new pos,we need pause and wait
@@ -1232,10 +1634,15 @@ static void* _dvr_playback_thread(void *arg)
             AmTsPlayer_pauseVideoDecoding(player->handle);
             AmTsPlayer_pauseAudioDecoding(player->handle);
         }
-      } else if (player->fffb_play == DVR_TRUE){
+      } else if (player->fffb_play == DVR_TRUE) {
+
+        //fffb start, start jump
+
         //for first into fffb when reset speed
-        if (player->state == DVR_PLAYBACK_STATE_PAUSE ||
-          _dvr_time_getClock() < player->next_fffb_time) {
+        if (!player->indexer_mode &&
+            (player->state == DVR_PLAYBACK_STATE_PAUSE ||
+            _dvr_time_getClock() < player->next_fffb_time)) {
+
           DVR_PB_INFO("fffb timeout-fffb play---speed[%f] fffb cur[%u] cur sys[%u] [%s] [%u]",
                         player->speed,
                         player->fffb_current,
@@ -1248,6 +1655,7 @@ static void* _dvr_playback_thread(void *arg)
           _dvr_playback_timeoutwait((DVR_PlaybackHandle_t)player, timeout);
           DVR_PB_DEBUG("unlock---");
           dvr_mutex_unlock(&player->lock);
+
           continue;
         }
         DVR_PB_INFO("fffb replay-------speed[%f][%d][%d][%s][%d]player->fffb_play[%d]",
@@ -1259,14 +1667,26 @@ static void* _dvr_playback_thread(void *arg)
                       player->fffb_play);
         DVR_PB_DEBUG("unlock---");
         dvr_mutex_unlock(&player->lock);
+
         goto_rewrite = DVR_FALSE;
         real_read = 0;
+
         pthread_mutex_lock(&player->segment_lock);
         player->ts_cache_len = 0;
         player->play_flag = player->play_flag & (~DVR_PLAYBACK_STARTED_PAUSEDLIVE);
         player->first_frame = 0;
         pthread_mutex_unlock(&player->segment_lock);
-        _dvr_playback_fffb((DVR_PlaybackHandle_t)player);
+
+        if (player->indexer_mode) {
+
+          dvr_playback_fffb_start(player, NULL, -1);
+
+        } else {
+
+          _dvr_playback_fffb((DVR_PlaybackHandle_t)player);
+
+        }
+
         dvr_mutex_lock(&player->lock);
         player->fffb_play = DVR_FALSE;
       }
@@ -1299,21 +1719,51 @@ static void* _dvr_playback_thread(void *arg)
       //DVR_PB_INFO("rewrite-player->speed[%f]", player->speed);
       goto rewrite;
     }
-    //.check is need send time send end
+
     dvr_mutex_unlock(&player->lock);
+
+    //.check is need send time send end
     _dvr_playback_sent_playtime((DVR_PlaybackHandle_t)player, DVR_FALSE);
+
+    // ================= Read ================
+
+read_again:
+
     dvr_mutex_lock(&player->lock);
     pthread_mutex_lock(&player->segment_lock);
+
     //DVR_PB_INFO("start read");
-    read = segment_read(player->segment_handle, buf + real_read, buf_len - real_read);
+    #define FFFB_RUNNING() ((player->fffb_start) && __IS_SPEED())
+    #define FFFB_INDEXER_MODE() (player->indexer_mode && FFFB_RUNNING())
+
+    dvr_io_t io;
+    memset(&io, 0, sizeof(io));
+
+    io.out = (size_t)buf + real_read;
+    io.out_size = buf_len - real_read;
+    io.out_type = 0;
+
+    int read_more = 0;
+
+    if (FFFB_INDEXER_MODE()) {
+      //DVR_PB_INFO("xxxx, indexer_fffb_read, fffb_start:%d, speed:%f", player->fffb_start, player->speed);
+      read = dvr_indexer_playback_fffb_read(&player->fffb_ctx,
+            &io,
+            (player->play_flag & DVR_PLAYBACK_FLAG_BLOCKDEC)? 1:0,
+            data_decrypt,
+            &read_more);
+    } else {
+      read = segment_read(player->segment_handle, buf + real_read, buf_len - real_read);
+    }
+
     real_read = real_read + read;
     player->ts_cache_len = real_read;
-    //DVR_PB_INFO("start read end [%d]", read);
+
     pthread_mutex_unlock(&player->segment_lock);
-    //DVR_PB_DEBUG("unlock---");
     dvr_mutex_unlock(&player->lock);
+
+    // ================= read fail =================
     if (read < 0 && errno == EIO) {
-      //EIO ERROR, EXIT THRAD
       DVR_PB_INFO("read error.EIO error, exit thread");
       DVR_Play_Notify_t notify;
       memset(&notify, 0 , sizeof(DVR_Play_Notify_t));
@@ -1324,8 +1774,10 @@ static void* _dvr_playback_thread(void *arg)
     } else if (read < 0) {
       DVR_PB_INFO("read error.:%d EIO:%d", errno, EIO);
     }
+
+    // ================ read 0 case 1 ================
     //if on fb mode and read file end , we need calculate pos to retry read.
-    if (read == 0 && IS_FB(player->speed) && real_read == 0) {
+    if (!FFFB_INDEXER_MODE() && read == 0 && IS_FB(player->speed) && real_read == 0) {
       DVR_PB_INFO("recalculate read [%d] readed [%d]buf_len[%d]speed[%f]id=[%llu]",
                     read,
                     real_read,
@@ -1340,7 +1792,9 @@ static void* _dvr_playback_thread(void *arg)
       dvr_mutex_unlock(&player->lock);
       continue;
     }
-    //DVR_PB_INFO("read ts [%d]buf_len[%d]speed[%f]real_read:%d", read, buf_len, player->speed, real_read);
+
+    // =============== read 0 case 2 =================
+
     if (read == 0 && !IS_FB(player->speed)) {
       //file end.need to play next segment
       #define MIN_CACHE_TIME (3000)
@@ -1355,23 +1809,27 @@ static void* _dvr_playback_thread(void *arg)
         }
       }
 
-      int ret = _change_to_next_segment((DVR_PlaybackHandle_t)player);
-      //init fffb time if change segment
-       _dvr_init_fffb_time((DVR_PlaybackHandle_t)player);
+      int ret = DVR_FAILURE;
 
-      get_effective_tsplayer_delay_time(player,&delay);
-      if (ret != DVR_SUCCESS && delay < MIN_TSPLAYER_DELAY_TIME) {
-        player->noData++;
-        DVR_PB_INFO("playback nodata[%d]", player->noData);
-        if (player->noData == check_no_data_time) {
-            DVR_PB_INFO("playback send nodata event nodata[%d]", player->noData);
-                  //send event here and pause
-            DVR_Play_Notify_t notify;
-            memset(&notify, 0 , sizeof(DVR_Play_Notify_t));
-            notify.event = DVR_PLAYBACK_EVENT_NODATA;
-            DVR_PB_INFO("send event DVR_PLAYBACK_EVENT_NODATA--");
-            //get play statue not here
-            _dvr_playback_sent_event((DVR_PlaybackHandle_t)player, DVR_PLAYBACK_EVENT_NODATA, &notify, DVR_FALSE);
+      if (!FFFB_INDEXER_MODE()) {
+        ret = _change_to_next_segment((DVR_PlaybackHandle_t)player);
+        //init fffb time if change segment
+         _dvr_init_fffb_time((DVR_PlaybackHandle_t)player);
+
+        get_effective_tsplayer_delay_time(player,&delay);
+        if (ret != DVR_SUCCESS && delay < MIN_TSPLAYER_DELAY_TIME) {
+          player->noData++;
+          DVR_PB_INFO("playback nodata[%d]", player->noData);
+          if (player->noData == check_no_data_time) {
+              DVR_PB_INFO("playback send nodata event nodata[%d]", player->noData);
+                    //send event here and pause
+              DVR_Play_Notify_t notify;
+              memset(&notify, 0 , sizeof(DVR_Play_Notify_t));
+              notify.event = DVR_PLAYBACK_EVENT_NODATA;
+              DVR_PB_INFO("send event DVR_PLAYBACK_EVENT_NODATA--");
+              //get play statue not here
+              _dvr_playback_sent_event((DVR_PlaybackHandle_t)player, DVR_PLAYBACK_EVENT_NODATA, &notify, DVR_FALSE);
+          }
         }
       }
 
@@ -1381,10 +1839,12 @@ static void* _dvr_playback_thread(void *arg)
       DVR_Bool_t cond4 = (player->cmd.cur_cmd == DVR_PLAYBACK_CMD_FF);
       DVR_Bool_t cond5 = (player->delay_is_effective == DVR_TRUE);
       DVR_Bool_t cond6 = (reach_end_timeout >= MAX_REACHEND_TIMEOUT);
-      if ((cond1 && cond2 && (cond3 || cond4) && cond5) || cond6) {
-        DVR_PB_INFO("REACHED_END conditions: cond1:%d, cond2:%d, (cond3:%d, cond4:%d),"
-            " cond5:%d, cond6:%d. delay:%d, reach_end_timeout:%d",
-            (int)cond1,(int)cond2,(int)cond3,(int)cond4,(int)cond5,(int)cond6,
+      DVR_Bool_t cond7 = !FFFB_INDEXER_MODE();
+
+      if ((cond1 && cond2 && (cond3 || cond4) && cond5 && cond7) || cond6) {
+        DVR_PB_INFO("REACHED_END conditions: ((cond1:%d && cond2:%d && (cond3:%d || cond4:%d)"
+            " && cond5:%d && cond7:%d) || cond6:%d). delay:%d, reach_end_timeout:%d",
+            (int)cond1,(int)cond2,(int)cond3,(int)cond4,(int)cond5,(int)cond6,(int)cond7,
             delay,reach_end_timeout);
         DVR_Play_Notify_t notify;
         memset(&notify, 0 , sizeof(DVR_Play_Notify_t));
@@ -1466,21 +1926,30 @@ static void* _dvr_playback_thread(void *arg)
       _dvr_playback_sent_event((DVR_PlaybackHandle_t)player, DVR_PLAYBACK_EVENT_DATARESUME, &notify, DVR_FALSE);
     }
     reach_end_timeout = 0;
-    //real_read = real_read + read;
-    input_buffer.buf_size = real_read;
-    input_buffer.buf_data = buf;
+
+    // =================== Decrypt ====================
 
     //check read data len,if len < 0, we need continue
-    if (input_buffer.buf_size <= 0 || input_buffer.buf_data == NULL) {
-      DVR_PB_INFO("error occur read_read [%d],buf=[%p]",input_buffer.buf_size, input_buffer.buf_data);
+    if (real_read <= 0 || buf == NULL) {
+
+      if (FFFB_INDEXER_MODE()) {
+        dvr_mutex_lock(&player->lock);
+        _dvr_playback_timeoutwait((DVR_PlaybackHandle_t)player, timeout);
+        dvr_mutex_unlock(&player->lock);
+        continue;
+      }
+
+      DVR_PB_INFO("error occur read_read [%d],buf=[%p]", real_read, buf);
       real_read = 0;
       pthread_mutex_lock(&player->segment_lock);
       player->ts_cache_len = 0;
       pthread_mutex_unlock(&player->segment_lock);
       continue;
     }
+
     //if need write whole block size, we need check read buf len is eq block size.
-    if (b_writed_whole_block == DVR_TRUE
+    if (!FFFB_INDEXER_MODE()
+        && b_write_whole_block == DVR_TRUE
         && (player->has_video || player->dec_func || player->cryptor)) {
       //buf_len is block size value.
       if (real_read < buf_len) {
@@ -1494,6 +1963,17 @@ static void* _dvr_playback_thread(void *arg)
       } else if (real_read > buf_len) {
         DVR_PB_INFO("read buf len[%d] is > block size [%d],this error occur", real_read, buf_len);
       }
+    }
+
+    input_buffer.buf_size = real_read;
+    input_buffer.buf_data = buf;
+
+    if (FFFB_INDEXER_MODE()) {
+      //the data decrypt will run in read stage under indexer mode
+      input_buffer.buf_data = (void *)io.out;
+      input_buffer.buf_size = io.out_size;
+      input_buffer.buf_type = io.out_type;
+      goto rewrite;
     }
 
     if (player->dec_func) {
@@ -1525,7 +2005,7 @@ static void* _dvr_playback_thread(void *arg)
           input_buffer.buf_size = crypto_params.output_size;
       } else {  // only for NAGRA
           crypto_params.output_buffer.type = crypto_params.input_buffer.type;
-          crypto_params.output_buffer.addr = (size_t)dec_bufs.buf_data;
+          crypto_params.output_buffer.addr = player->dec_buf.addr;
           crypto_params.output_buffer.size = crypto_params.input_buffer.size;
           ret = player->dec_func(&crypto_params, player->dec_userdata);
           input_buffer.buf_data = (uint8_t*)crypto_params.output_buffer.addr;
@@ -1537,11 +2017,14 @@ static void* _dvr_playback_thread(void *arg)
       }
     } else if (player->cryptor) {
       int len = real_read;
-      am_crypt_des_crypt(player->cryptor, dec_bufs.buf_data, buf, &len, 1);
-      input_buffer.buf_data = dec_bufs.buf_data;
+      am_crypt_demo_crypt(player->cryptor, (uint8_t *)player->dec_buf.addr, buf, &len, 1);
+      input_buffer.buf_data = (void *)player->dec_buf.addr;
       input_buffer.buf_type = TS_INPUT_BUFFER_TYPE_NORMAL;
       input_buffer.buf_size = len;
     }
+
+    // =================== Play ====================
+
 rewrite:
     if (player->drop_ts == DVR_TRUE) {
       //need drop ts data when seek occur.we need read next loop,drop this ts data
@@ -1561,6 +2044,7 @@ rewrite:
       DVR_PB_INFO("----first write ts data");
     }
 
+    /*speed control*/
     if (!player->has_audio && player->fake_mode) {
         DVR_PB_INFO("sc: force enable=1 in video fake mode.");
         player->control_speed_enable = 1;
@@ -1575,6 +2059,19 @@ rewrite:
       player->con_spe.sys_dur = 0;
       player->con_spe.sys_sta = 0;
     }
+
+#if 0
+    if (0) {
+      if (player->indexer_mode
+          && (player->cmd.cur_cmd == DVR_PLAYBACK_CMD_FF
+            || player->cmd.cur_cmd == DVR_PLAYBACK_CMD_FB)) {
+        extern int dump_piece(char *, void *, size_t, int*);
+        int sn = 0;
+        dump_piece("i", input_buffer.buf_data, input_buffer.buf_size, &sn);
+        DVR_PB_INFO("xxx dump done:i-%d", sn);
+      }
+    }
+#endif
 
     ret = AmTsPlayer_writeData(player->handle, &input_buffer, write_timeout_ms);
     if (ret == AM_TSPLAYER_OK) {
@@ -1605,6 +2102,19 @@ check0:
               goto check0;
             }
       }
+
+      // ================== write ok ==================
+      if (FFFB_INDEXER_MODE()) {
+
+        /*read not done, read again requested*/
+        if (read_more)
+          goto read_again;
+
+        dvr_mutex_lock(&player->lock);
+        _dvr_playback_timeoutwait((DVR_PlaybackHandle_t)player, timeout);
+        dvr_mutex_unlock(&player->lock);
+      }
+
       //DVR_PB_INFO("write  write_success:%d input_buffer.buf_size:%d", write_success, input_buffer.buf_size);
     } else {
       pthread_mutex_unlock(&player->segment_lock);
@@ -1637,9 +2147,16 @@ check1:
     }
   }
 end:
+
+  if (player->indexer_mode) {
+    dvr_indexer_playback_fffb_stop(&player->fffb_ctx);
+    player->fffb_started = 0;
+  }
+
   DVR_PB_INFO("playback thread is end");
   free(buf);
-  free(dec_bufs.buf_data);
+  free((void *)player->dec_buf.addr);
+  player->dec_buf.size = 0;
   return NULL;
 }
 
@@ -1789,17 +2306,39 @@ int dvr_playback_open(DVR_PlaybackHandle_t *p_handle, DVR_PlaybackOpenParams_t *
   player->fffb_current = 0;
   player->fffb_start = 0;
   player->fffb_start_pcr = 0;
+
   //seek time
   player->seek_time = 0;
   player->send_time = 0;
 
+  player->tsn_dmx_dev_id = player->openParams.dmx_dev_id;
+
+#if DEBUG_CRYPT
+  int force_crypt = dvr_prop_read_int("vendor.tv.libdvr.force_crypt", -1);
+  if (force_crypt == 1) {
+    player->cryptor = am_crypt_demo_open(NULL, NULL, 1);
+    if (!player->cryptor) {
+      DVR_INFO("%s, open demo cryptor failed!!!\n", __func__);
+    } else {
+      DVR_INFO("%s, demo cryptor opened [force].\n", __func__);
+    }
+
+    int tsn_dev = dvr_prop_read_int("vendor.tv.libdvr.tsn_dev", -1);
+    if (tsn_dev != -1)
+      player->tsn_dmx_dev_id = tsn_dev;
+
+  } else
+#endif
+
   //allocate cryptor if have clearkey
   if (params->keylen > 0) {
-    player->cryptor = am_crypt_des_open((uint8_t *)params->clearkey,
+    player->cryptor = am_crypt_demo_open((uint8_t *)params->clearkey,
                 (uint8_t *)params->cleariv,
                 params->keylen * 8);
     if (!player->cryptor) {
-      DVR_INFO("%s , open des cryptor failed!!!\n", __func__);
+      DVR_INFO("%s , open cryptor failed!!!\n", __func__);
+    } else {
+      DVR_INFO("%s , open cryptor, done\n", __func__);
     }
   } else {
     player->cryptor = NULL;
@@ -1866,10 +2405,6 @@ int dvr_playback_close(DVR_PlaybackHandle_t handle) {
   if (player->state != DVR_PLAYBACK_STATE_STOP)
   {
     DVR_PB_INFO("player->state %s", _dvr_playback_state_toString(player->state));
-    if (player->cryptor) {
-      am_crypt_des_close(player->cryptor);
-      player->cryptor = NULL;
-    }
     dvr_playback_stop(handle, DVR_TRUE);
     DVR_PB_INFO("player->state %s", _dvr_playback_state_toString(player->state));
   } else {
@@ -1881,6 +2416,10 @@ int dvr_playback_close(DVR_PlaybackHandle_t handle) {
   pthread_cond_destroy(&player->cond);
 
   if (player) {
+    if (player->cryptor) {
+      am_crypt_demo_close(player->cryptor);
+      player->cryptor = NULL;
+    }
     free(player);
   }
   DVR_PB_INFO(":end");
@@ -1925,7 +2464,16 @@ int dvr_playback_start(DVR_PlaybackHandle_t handle, DVR_PlaybackFlag_t flag) {
     DVR_PB_INFO("stat is start, not need into start play");
     return DVR_SUCCESS;
   }
+
   player->play_flag = flag;
+  player->indexer_mode = (player->play_flag & DVR_PLAYBACK_FLAG_INDEXED)? 1 : 0;
+
+  if (player->indexer_mode) {
+    pthread_mutex_init(&player->fffb_ctx.lock, NULL);
+    dvr_indexer_playback_fffb_stop(&player->fffb_ctx);
+    player->fffb_started = 0;
+  }
+
   player->first_trans_ok = DVR_FALSE;
   //get segment info and audio video pid fmt ;
   DVR_PB_INFO("lock flag:0x%x", flag);
@@ -2011,6 +2559,31 @@ int dvr_playback_start(DVR_PlaybackHandle_t handle, DVR_PlaybackFlag_t flag) {
   }
 #endif
   DVR_PB_DEBUG("unlock");
+
+  if (player->cryptor) {
+
+    am_crypt_demo_set(player->cryptor, "tsx_dev", &player->tsn_dmx_dev_id);
+
+    DVR_RecordSegmentInfo_t seg_info;
+    memset(&seg_info, 0, sizeof(seg_info));
+    int err = dvr_segment_get_info(player->cur_segment.location, player->cur_segment.segment_id, &seg_info);
+    if (!err) {
+      struct {
+        DVR_StreamPid_t *streams;
+        int count;
+      } pids = {
+        .streams = seg_info.pids,
+        .count = seg_info.nb_pids,
+      };
+
+      am_crypt_demo_set(player->cryptor,
+          (player->openParams.dmx_dev_id == player->tsn_dmx_dev_id)? "dec_pids" : "dec_pids_full",
+          &pids);
+    }
+  }
+
+
+
   dvr_mutex_unlock(&player->lock);
   _start_playback_thread(handle, (video_params.pid == player->fake_pid)? 1 : 0);
   return DVR_SUCCESS;
@@ -2037,8 +2610,11 @@ int dvr_playback_add_segment(DVR_PlaybackHandle_t handle, DVR_PlaybackSegmentInf
   //cp location
   memcpy(segment->location, info->location, DVR_MAX_LOCATION_SIZE);
 
-  DVR_PB_INFO("add location [%s]id[%lld]flag[%x]", segment->location, segment->segment_id, info->flags);
   segment->flags = info->flags;
+  segment->duration = info->duration;
+
+  DVR_PB_INFO("add location[%s],id[%lld],flag[%x],dur[%d]",
+      segment->location, segment->segment_id, segment->flags, segment->duration);
 
   //pids
   segment->pids.video.pid = info->pids.video.pid;
@@ -3048,7 +3624,9 @@ int dvr_playback_seek(DVR_PlaybackHandle_t handle, uint64_t segment_id, uint32_t
   }
 
   const int end_time = _dvr_get_end_time(handle);
-  DVR_PB_INFO("lock segment_id %llu cur id %llu time_offset %u cur end: %d player->state:%d", segment_id,player->cur_segment_id, (uint32_t)time_offset, end_time, player->state);
+  DVR_PB_INFO("lock segment_id %llu cur id %llu time_offset %u cur end: %d player->state:%d",
+      segment_id,player->cur_segment_id, (uint32_t)time_offset, end_time, player->state);
+
   dvr_mutex_lock(&player->lock);
 
   DVR_Bool_t replay = _dvr_check_playinfo_changed(handle, player->cur_segment_id, segment_id);
@@ -3061,6 +3639,7 @@ int dvr_playback_seek(DVR_PlaybackHandle_t handle, uint64_t segment_id, uint32_t
     dvr_mutex_unlock(&player->lock);
     return DVR_FAILURE;
   }
+
   if (time_offset > end_time && _dvr_has_next_segmentId(handle, segment_id) == DVR_FAILURE) {
     pthread_mutex_lock(&player->segment_lock);
     ret = segment_ongoing(player->segment_handle);
@@ -3076,9 +3655,10 @@ int dvr_playback_seek(DVR_PlaybackHandle_t handle, uint64_t segment_id, uint32_t
   }
 
   DVR_PB_INFO("seek open id[%lld]flag[0x%x] time_offset %u",
-  player->cur_segment.segment_id,
-  player->cur_segment.flags,
-  time_offset);
+      player->cur_segment.segment_id,
+      player->cur_segment.flags,
+      time_offset);
+
   //get file offset by time
   if (player->cmd.cur_cmd == DVR_PLAYBACK_CMD_FB) {
     //forward playback.not seek end of file
@@ -3088,6 +3668,7 @@ int dvr_playback_seek(DVR_PlaybackHandle_t handle, uint64_t segment_id, uint32_t
     }
   }
   player->drop_ts = DVR_TRUE;
+
   pthread_mutex_lock(&player->segment_lock);
   const DVR_Bool_t cond1 = (player->show_firstframe_nosync == 0);
   const DVR_Bool_t cond2 = (player->first_firstframe_event_received == DVR_FALSE);
@@ -3104,6 +3685,7 @@ int dvr_playback_seek(DVR_PlaybackHandle_t handle, uint64_t segment_id, uint32_t
   int offset = segment_seek(player->segment_handle, (uint64_t)time_offset, player->openParams.block_size);
   DVR_PB_ERROR("seek get offset by time offset, offset=%d time_offset %u",offset, time_offset);
   pthread_mutex_unlock(&player->segment_lock);
+
   player->offset = offset;
 
   _dvr_get_end_time(handle);
@@ -3111,11 +3693,30 @@ int dvr_playback_seek(DVR_PlaybackHandle_t handle, uint64_t segment_id, uint32_t
   player->last_send_time_id = UINT64_MAX;
   player->last_segment_total = 0LL;
   player->last_segment_id = 0LL;
+
   //init fffb time
   player->fffb_current = _dvr_time_getClock();
   player->fffb_start = player->fffb_current;
   player->fffb_start_pcr = _dvr_get_cur_time(handle);
   player->next_fffb_time = player->fffb_current;
+
+  //fffb(indexer)
+  if (player->indexer_mode
+      && (player->cmd.cur_cmd == DVR_PLAYBACK_CMD_FF
+        || player->cmd.cur_cmd == DVR_PLAYBACK_CMD_FB)) {
+    DVR_PB_INFO("seek in fffb(indexer)");
+
+    /*restart the indexer fffb*/
+    dvr_indexer_playback_fffb_stop(&player->fffb_ctx);
+    player->fffb_started = 0;
+
+    dvr_playback_fffb_start(player, NULL, time_offset);
+
+    DVR_PB_DEBUG("unlock");
+    dvr_mutex_unlock(&player->lock);
+    return DVR_SUCCESS;
+  }
+
   //pause state if need to replayer false
   if (player->state == DVR_PLAYBACK_STATE_STOP) {
     //only seek file,not start
@@ -3125,7 +3726,7 @@ int dvr_playback_seek(DVR_PlaybackHandle_t handle, uint64_t segment_id, uint32_t
   }
   //stop play
   DVR_PB_ERROR("seek stop play, not inject data has video[%d]audio[%d]",
-  player->has_video, player->has_audio);
+      player->has_video, player->has_audio);
 
   if (player->has_video) {
     //player->has_video = DVR_FALSE;
@@ -3133,14 +3734,13 @@ int dvr_playback_seek(DVR_PlaybackHandle_t handle, uint64_t segment_id, uint32_t
     AmTsPlayer_stopVideoDecoding(player->handle);
   }
 
-
   if (player->has_audio) {
     player->has_audio =DVR_FALSE;
     AmTsPlayer_stopAudioDecoding(player->handle);
   }
   if (player->has_ad_audio) {
-      player->has_ad_audio =DVR_FALSE;
-      AmTsPlayer_disableADMix(player->handle);
+    player->has_ad_audio =DVR_FALSE;
+    AmTsPlayer_disableADMix(player->handle);
   }
 
   //start play
@@ -3288,10 +3888,15 @@ static int _dvr_get_cur_time(DVR_PlaybackHandle_t handle) {
     return 0;
   }
   AmTsPlayer_getDelayTime(player->handle, &cache);
+
   DVR_PB_INFO("get cur time [%lld] cache:%lld cur id [%lld]last id [%lld] pos [%lld]", cur, cache, player->cur_segment_id,player->last_send_time_id,  pos);
-  if (player->state == DVR_PLAYBACK_STATE_STOP) {
+
+  if (player->state == DVR_PLAYBACK_STATE_STOP)
     cache = 0;
-  }
+
+  if (cache < 0 || cache > (900 * 1000))
+    cache = 0;
+
   const loff_t cur_time = (cur > cache ? cur - cache : 0);
   return (cur_time <= INT_MAX) ? (int)cur_time : 0;
 }
@@ -3444,6 +4049,7 @@ uint64_t segmentid, int dur)
     DVR_PB_INFO(" player is NULL");
     return DVR_FAILURE;
   }
+
   //update the newest segment duration on timeshift mode
   // This error is suppressed as the macro code is picked from kernel.
   // prefetch() here incurring self_assign is used to avoid some compiling
@@ -3457,6 +4063,9 @@ uint64_t segmentid, int dur)
     }
     pre_segment = segment;
   }
+
+  DVR_PB_INFO("update location[%s],id[%lld],dur[%d]",
+      segment->location, segment->segment_id, segment->duration);
 
   return DVR_SUCCESS;
 }
@@ -3510,7 +4119,6 @@ static uint32_t dvr_playback_calculate_last_valid_segment(
 }
 
 #define FB_MIX_SEEK_TIME 2000
-//start replay
 static int _dvr_playback_calculate_seekpos(DVR_PlaybackHandle_t handle) {
 
   DVR_Playback_t *player = (DVR_Playback_t *) handle;
@@ -3595,8 +4203,8 @@ static int _dvr_playback_calculate_seekpos(DVR_PlaybackHandle_t handle) {
 
 
 //start replay
-static int _dvr_playback_fffb_replay(DVR_PlaybackHandle_t handle) {
-  //
+static int _dvr_playback_fffb_replay_ext(DVR_PlaybackHandle_t handle, int indexer_mode)
+{
   DVR_Playback_t *player = (DVR_Playback_t *) handle;
 
   if (player == NULL) {
@@ -3622,7 +4230,6 @@ static int _dvr_playback_fffb_replay(DVR_PlaybackHandle_t handle) {
   }
 
   //start video and audio
-
   am_tsplayer_video_params    video_params;
   am_tsplayer_audio_params    audio_params;
   am_tsplayer_audio_params    ad_params;
@@ -3633,11 +4240,8 @@ static int _dvr_playback_fffb_replay(DVR_PlaybackHandle_t handle) {
   uint64_t segment_id = player->cur_segment_id;
 
   //get segment info and audio video pid fmt ;
-  //dvr_mutex_lock(&player->lock);
   _dvr_playback_get_playinfo(handle, segment_id, &video_params, &audio_params, &ad_params);
-  //start audio and video
   if (!VALID_PID(video_params.pid) && !VALID_PID(audio_params.pid)) {
-    //audio and video pids are all invalid, return error.
     DVR_PB_ERROR("dvr play back restart error, not found audio and video info");
     return -1;
   }
@@ -3645,10 +4249,16 @@ static int _dvr_playback_fffb_replay(DVR_PlaybackHandle_t handle) {
   if (VALID_PID(video_params.pid)) {
     player->has_video = DVR_TRUE;
     DVR_PB_INFO("fffb start video");
-    //DVR_PB_INFO("fffb start video and save last frame");
+
     //AmTsPlayer_setVideoBlackOut(player->handle, 0);
-    AmTsPlayer_setTrickMode(player->handle, AV_VIDEO_TRICK_MODE_NONE);
-    AmTsPlayer_setTrickMode(player->handle, AV_VIDEO_TRICK_MODE_PAUSE_NEXT);
+
+    if (indexer_mode) {
+      //set iframe mode
+      AmTsPlayer_setTrickMode(player->handle, AV_VIDEO_TRICK_MODE_IONLY_AVSYNC_BYPASS);
+    } else {
+      AmTsPlayer_setTrickMode(player->handle, AV_VIDEO_TRICK_MODE_NONE);
+      AmTsPlayer_setTrickMode(player->handle, AV_VIDEO_TRICK_MODE_PAUSE_NEXT);
+    }
     AmTsPlayer_setVideoParams(player->handle, &video_params);
     AmTsPlayer_setVideoBlackOut(player->handle, 1);
     AmTsPlayer_startVideoDecoding(player->handle);
@@ -3660,6 +4270,10 @@ static int _dvr_playback_fffb_replay(DVR_PlaybackHandle_t handle) {
   DVR_PB_INFO("stop fast");
   AmTsPlayer_stopFast(player->handle);
   return 0;
+}
+
+static int _dvr_playback_fffb_replay(DVR_PlaybackHandle_t handle) {
+  return _dvr_playback_fffb_replay_ext(handle, 0);
 }
 
 static int _dvr_playback_fffb(DVR_PlaybackHandle_t handle) {
@@ -3696,30 +4310,9 @@ static int _dvr_playback_fffb(DVR_PlaybackHandle_t handle) {
 
       dvr_mutex_unlock(&player->lock);
       DVR_PB_DEBUG("unlock");
-#ifdef FOR_OTT_49490
-      DVR_PlaybackSpeed_t normal_speed = {PLAYBACK_SPEED_X1,0};
-      DVR_PB_INFO("Change to normal speed due to FB reaching beginning");
-      dvr_playback_set_speed((DVR_PlaybackHandle_t)player,normal_speed);
 
-      {
-        DVR_Play_Notify_t notify;
-        memset(&notify, 0 , sizeof(DVR_Play_Notify_t));
-        notify.event = DVR_PLAYBACK_EVENT_TIMESHIFT_FR_REACHED_BEGIN;
-        _dvr_playback_sent_event((DVR_PlaybackHandle_t)player, notify.event, &notify, 0);
-      }
-#else
-      DVR_PB_INFO("Change to pause due to FB reaching beginning");
-      dvr_playback_pause(handle, DVR_FALSE);
-#endif
-      {
-        //send event here and pause
-        DVR_Play_Notify_t notify;
-        memset(&notify, 0 , sizeof(DVR_Play_Notify_t));
-        notify.event = DVR_PLAYBACK_EVENT_REACHED_BEGIN;
-        //get play statue not here
-        _dvr_playback_sent_event(handle, DVR_PLAYBACK_EVENT_REACHED_BEGIN, &notify, DVR_TRUE);
-        DVR_PB_INFO("*******************send begin event  speed [%f] cur [%d]", player->speed, _dvr_get_cur_time(handle));
-      }
+      _playback_fffb_action_reached_begin(player);
+
       return DVR_SUCCESS;
     }
     _dvr_playback_sent_transition_ok(handle, DVR_FALSE);
@@ -3743,6 +4336,11 @@ static int _dvr_playback_replay(DVR_PlaybackHandle_t handle, DVR_Bool_t trick) {
   if (player == NULL) {
     DVR_PB_INFO("player is NULL");
     return DVR_FAILURE;
+  }
+
+  if (player->indexer_mode) {
+    dvr_indexer_playback_fffb_stop(&player->fffb_ctx);
+    player->fffb_started = 0;
   }
 
   //stop
@@ -3857,6 +4455,7 @@ int dvr_playback_set_speed(DVR_PlaybackHandle_t handle, DVR_PlaybackSpeed_t spee
   DVR_PB_INFO("lock func: speed [%d]", speed.speed.speed);
 
   dvr_mutex_lock(&player->lock);
+
   if (player->cmd.cur_cmd != DVR_PLAYBACK_CMD_FF
     && player->cmd.cur_cmd != DVR_PLAYBACK_CMD_FB) {
     player->cmd.last_cmd = player->cmd.cur_cmd;

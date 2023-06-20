@@ -65,12 +65,12 @@ static int simple_crypt_ts_packet(uint8_t* dst, const uint8_t *src, int decrypt)
 
 
 typedef struct {
-    void *des_cryptor;
+    void *cryptor;
     uint8_t cache[188];
     int cache_len;
 } am_cryptor_t;
 
-void *am_crypt_des_open(const uint8_t *key, const uint8_t *iv, int key_bits)
+void *am_crypt_demo_open(const uint8_t *key, const uint8_t *iv, int key_bits)
 {
     am_cryptor_t *cryptor = (am_cryptor_t *)malloc(sizeof(am_cryptor_t));
     if (cryptor) {
@@ -86,14 +86,14 @@ void *am_crypt_des_open(const uint8_t *key, const uint8_t *iv, int key_bits)
     return cryptor;
 }
 
-int am_crypt_des_close(void *cryptor)
+int am_crypt_demo_close(void *cryptor)
 {
     if (cryptor)
         free(cryptor);
     return 0;
 }
 
-int am_crypt_des_crypt(void* cryptor, uint8_t* dst,
+int am_crypt_demo_crypt(void* cryptor, uint8_t* dst,
                const uint8_t *src, int *len, int decrypt)
 {
     int out_len = 0;
@@ -185,5 +185,10 @@ int am_crypt_des_crypt(void* cryptor, uint8_t* dst,
     *p_cache_len = left;
     *p_out_len = out_len;
 
+    return 0;
+}
+
+int am_crypt_demo_set(void *cryptor, char *what, void *priv)
+{
     return 0;
 }

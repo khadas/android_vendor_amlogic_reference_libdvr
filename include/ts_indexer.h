@@ -12,10 +12,13 @@
 
 #include <inttypes.h>
 
+#include "dvr_types.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+/**\brief ts indexer video stream format*/
 typedef enum {
   TS_INDEXER_VIDEO_FORMAT_MPEG2, /**< MPEG2*/
   TS_INDEXER_VIDEO_FORMAT_H264,  /**< H264*/
@@ -23,30 +26,13 @@ typedef enum {
   TS_INDEXER_VIDEO_FORMAT_INVALID/**< Invalid*/
 } TS_Indexer_StreamFormat_t;
 
-/**Event type.*/
-typedef enum {
-  TS_INDEXER_EVENT_TYPE_START_INDICATOR,            /**< TS start indicator.*/
-  TS_INDEXER_EVENT_TYPE_DISCONTINUITY_INDICATOR,    /**< TS discontinuity indicator.*/
-  TS_INDEXER_EVENT_TYPE_MPEG2_I_FRAME,              /**< MPEG2 I frame.*/
-  TS_INDEXER_EVENT_TYPE_MPEG2_P_FRAME,              /**< MPEG2 P frame.*/
-  TS_INDEXER_EVENT_TYPE_MPEG2_B_FRAME,              /**< MPEG2 B frame.*/
-  TS_INDEXER_EVENT_TYPE_MPEG2_SEQUENCE,             /**< MPEG2 Video Sequence header.*/
-  TS_INDEXER_EVENT_TYPE_AVC_I_SLICE,                /**< AVC I slice.*/
-  TS_INDEXER_EVENT_TYPE_AVC_B_SLICE,                /**< AVC B slice.*/
-  TS_INDEXER_EVENT_TYPE_AVC_P_SLICE,                /**< AVC P slice.*/
-  TS_INDEXER_EVENT_TYPE_AVC_SI_SLICE,               /**< AVC SI slice.*/
-  TS_INDEXER_EVENT_TYPE_AVC_SP_SLICE,               /**< AVC SP slice.*/
-  TS_INDEXER_EVENT_TYPE_HEVC_SPS,                   /**< HEVC NAL unit type SPS_NUT.*/
-  TS_INDEXER_EVENT_TYPE_HEVC_AUD,                   /**< HEVC NAL unit type AUD_NUT.*/
-  TS_INDEXER_EVENT_TYPE_HEVC_BLA_W_LP,              /**< HEVC NAL unit type BLA_W_LP.*/
-  TS_INDEXER_EVENT_TYPE_HEVC_BLA_W_RADL,            /**< HEVC NAL unit type BLA_W_RADL.*/
-  TS_INDEXER_EVENT_TYPE_HEVC_BLA_N_LP,              /**< HEVC NAL unit type BLA_N_LP.*/
-  TS_INDEXER_EVENT_TYPE_HEVC_IDR_W_RADL,            /**< HEVC NAL unit type IDR_W_RADL.*/
-  TS_INDEXER_EVENT_TYPE_HEVC_IDR_N_LP,              /**< HEVC NAL unit type IDR_N_LP.*/
-  TS_INDEXER_EVENT_TYPE_HEVC_TRAIL_CRA,             /**< HEVC NAL unit type TRAIL_CRA.*/
-  TS_INDEXER_EVENT_TYPE_VIDEO_PTS,                  /**< MEPG2/AVC/HEVC PTS.*/
-  TS_INDEXER_EVENT_TYPE_AUDIO_PTS                   /**< Audio PTS.*/
-} TS_Indexer_EventType_t;
+/**\brief TSIndexer flags*/
+enum {
+  TS_INDEXER_INDEX_PUSI   = 0x01,
+  TS_INDEXER_INDEX_IFRAME = 0x02,
+  TS_INDEXER_INDEX_PTS    = 0x04,
+  TS_INDEXER_INDEX_SCRAMBLE = 0x08,
+};
 
 /**Stream Parser state.*/
 typedef enum {
@@ -66,43 +52,53 @@ typedef enum {
 } TS_Indexer_Pusi_State_t;
 
 /**TS indexer ringbuffer.*/
-typedef struct
-{
-  uint8_t *buffer;              /**< DVR record output buffer*/
-  size_t len;                   /**< DVR record output buffer length*/
-  size_t w_offset;              /**< DVR record output write offset*/
-  size_t r_offset;              /**< TS indexer read offset*/
-  size_t size;                  /**< DVR record data length*/
+typedef struct {
+  union {
+    uint8_t *buffer;              /**< Ring buffer's address.*/
+    uint64_t dummy;
+    };
+  uint64_t len;                   /**< Ring buffer's length.*/
+  uint64_t w_offset;              /**< Ring buffer's write offset.*/
+  uint64_t r_offset;              /**< Ring buffer's read offset.*/
+  uint64_t size;                  /**< Ring buffer's data length.*/
 } TS_Indexer_RingBuffer_t;
 
 /**PUSI.*/
-typedef struct
-{
-  size_t start;                 /**< start position of PUSI */
-  size_t end;                   /**< end position of PUSI*/
-  int flags;                    /**< index INDEX_PUSI/INDEX_PTS/INDEX_IFRAME etc.*/
-  uint64_t pts;                 /**< PTS of the PUSI*/
-  TS_Indexer_Pusi_State_t state;/**< index valid flag*/
+typedef struct {
+  uint64_t start;                  /**< Start position of PUSI.*/
+  uint64_t end;                    /**< End position of PUSI.*/
+  int flags;                       /**< SECTS_INDEX_PUSI etc.*/
+  uint64_t pts;                    /**< Pts of the PUSI.*/
+  TS_Indexer_Pusi_State_t state;   /**< index valid flag*/
 } TS_Indexer_Pusi_t;
+
+/**TS indexer video parameter*/
+typedef struct {
+  uint16_t pid;
+  TS_Indexer_StreamFormat_t format;
+  int only_report_idr_iframe;
+} TS_Indexer_VideoParam_t;
 
 /**TS indexer.*/
 typedef struct TS_Indexer_s TS_Indexer_t;
+#define MAX_PES_CACHE_LEN (188+16)
 
 /**PES parser.*/
 typedef struct {
-  uint64_t                      pts;            /**< The a/v PTS.*/
-  size_t                      offset;           /**< The current offset.*/
-  uint8_t                       data[184+16];   /**< The PES data.*/
-  int                           len;            /**< The length of PES data`.*/
-  TS_Indexer_State_t            state;          /**< The stream state.*/
+  uint64_t  pts;                        /**< The a/v PTS.*/
+  uint64_t  offset;                     /**< The current offset.*/
+  uint8_t   data[MAX_PES_CACHE_LEN];    /**< The PES data.*/
+  int       len;                        /**< The length of PES data`.*/
+  TS_Indexer_State_t state;             /**< The stream state.*/
 } PESParser;
 
 /**TS parser.*/
 typedef struct {
   int                           pid;    /**< The a/v PID.*/
   TS_Indexer_StreamFormat_t     format; /**< The a/v format.*/
+  int                           only_report_idr_iframe; /**The idr iframe report flag.*/
   PESParser                     PES;    /**< The PES parser.*/
-  size_t                      offset;   /**< The offset of packet with start indicator.*/
+  uint64_t                      offset;   /**< The offset of packet with start indicator.*/
 } TSParser;
 
 /**TS indexer.*/
@@ -110,8 +106,14 @@ struct TS_Indexer_s {
   TSParser                  video_parser;   /**< The video parser.*/
   TSParser                  audio_parser;   /**< The audio parser.*/
   uint64_t                  offset;         /**< The current offset.*/
+  union {
   TS_Indexer_RingBuffer_t   *ringbuffer;    /**< The ringbuffer.*/
+  uint64_t dummy;
+  };
+  union {
   TS_Indexer_Pusi_t         *pusi;          /**< The PUSI list*/
+  uint64_t dummy2;
+  };
   int                       pusi_cur_idx;   /**< The PUSI current index*/
   int                       pusi_max_cnt;   /**< The PUSI count*/
 };
@@ -133,22 +135,13 @@ int ts_indexer_init (TS_Indexer_t *ts_indexer);
 void ts_indexer_destroy (TS_Indexer_t *ts_indexer);
 
 /**
- * Set the video format.
+ * Set the video param.
  * \param ts_indexer The TS indexer.
- * \param format The video format.
+ * \param video_param The video parameter.
  * \retval 0 On success.
  * \retval -1 On error.
  */
-int ts_indexer_set_video_format (TS_Indexer_t *ts_indexer, TS_Indexer_StreamFormat_t format);
-
-/**
- * Set the video PID.
- * \param ts_indexer The TS indexer.
- * \param pid The video PID.
- * \retval 0 On success.
- * \retval -1 On error.
- */
-int ts_indexer_set_video_pid (TS_Indexer_t *ts_indexer, int pid);
+int ts_indexer_set_video_param (TS_Indexer_t *ts_indexer, TS_Indexer_VideoParam_t *video_param);
 
 /**
  * Set the audio PID.

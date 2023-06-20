@@ -17,12 +17,14 @@ extern "C"
  * Function prototypes
  ***************************************************************************/
 
-void *am_crypt_des_open(const uint8_t *key, const uint8_t *iv, int key_bits);
+void *am_crypt_demo_open(const uint8_t *key, const uint8_t *iv, int key_bits);
 
-int am_crypt_des_close(void *cryptor);
+int am_crypt_demo_close(void *cryptor);
 
-int am_crypt_des_crypt(void* cryptor, uint8_t* dst,
+int am_crypt_demo_crypt(void* cryptor, uint8_t* dst,
                const uint8_t *src, int *len, int decrypt);
+
+int am_crypt_demo_set(void *cryptor, char *what, void *priv);
 
 #ifdef __cplusplus
 }

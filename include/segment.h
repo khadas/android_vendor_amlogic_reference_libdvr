@@ -12,6 +12,7 @@ extern "C" {
 
 #include "dvr_types.h"
 #include "segment_ops.h"
+#include "dvr_indexer.h"
 
 /**\brief Open a segment for a target giving some open parameters
  * \param[out] p_handle, Return the handle of the newly created segment
@@ -36,6 +37,7 @@ int segment_close(Segment_Handle_t handle);
  * \return error code on failure
  */
 ssize_t segment_read(Segment_Handle_t handle, void *buf, size_t count);
+ssize_t segment_read_offset(Segment_Handle_t handle, loff_t offset, void *buf, size_t count, int full);
 
 /**\brief Write data from the giving segment
  * \param[in] buf, The buffer of data
@@ -64,6 +66,17 @@ int segment_update_pts_force(Segment_Handle_t handle, uint64_t pts, loff_t offse
  * \return error code on failure
  */
 int segment_update_pts(Segment_Handle_t handle, uint64_t pts, loff_t offset);
+
+/**\brief Update the pts and offset when record
+ * \param[in] handle, Segment handle
+ * \param[in] pts, Current pts
+ * \param[in] offset, Current segment offset
+ * \param[in] pusi, pusi info
+ * \return DVR_SUCCESS on success
+ * \return error code on failure
+ */
+int segment_update_pts_with_index(Segment_Handle_t handle, uint64_t pts, loff_t offset, dvr_indexer_pusi_t *pusi);
+
 
 /**\brief Seek the segment to the correct position which match the giving time
  * \param[in] handle, Segment handle

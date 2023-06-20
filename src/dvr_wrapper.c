@@ -1133,6 +1133,11 @@ int dvr_wrapper_open_record (DVR_WrapperRecord_t *rec, DVR_WrapperRecordOpenPara
   open_param.dmx_dev_id = params->dmx_dev_id;
   open_param.data_from_memory = 0;
   open_param.flags = params->flags;
+
+  int block_size = dvr_prop_read_int("vendor.tv.libdvr.blocksize", -1);
+  if (block_size != -1)
+      params->flush_size = block_size;
+
   if (params->flush_size) {
     open_param.notification_size = params->flush_size;
   } else {
@@ -1150,6 +1155,61 @@ int dvr_wrapper_open_record (DVR_WrapperRecord_t *rec, DVR_WrapperRecordOpenPara
   }
   open_param.force_sysclock = params->force_sysclock;
   open_param.guarded_segment_size = params->segment_size/2*3;
+
+  open_param.fta_dmx_dev_id = params->fta_dmx_dev_id;
+  open_param.tse_dmx_dev_id = params->tse_dmx_dev_id;
+
+  /*-1:ignore, 0x1:enable(force, record) 0:disable(force)*/
+  int indexer_mode = dvr_prop_read_int("vendor.tv.libdvr.indexer", -1);
+
+  if (indexer_mode != -1) {
+    if (indexer_mode & 0x1)
+      open_param.flags |= DVR_RECORD_FLAG_INDEXED;
+    else
+      open_param.flags &= ~DVR_RECORD_FLAG_INDEXED;
+
+    if ((indexer_mode & 0x5) == 0x5)
+      open_param.flags |= DVR_RECORD_FLAG_INDEXED_IDR_ONLY;
+  }
+
+  /*-1:ignore, 1:enable(force) 0:disable(force)*/
+  int block_mode = dvr_prop_read_int("vendor.tv.libdvr.blockmode", -1);
+
+  if (block_mode == 1) {
+      open_param.flags |= DVR_RECORD_FLAG_BLOCKENC;
+  } else if (block_mode == 0) {
+      open_param.flags &= ~DVR_RECORD_FLAG_BLOCKENC;
+  }
+
+  int diskey = dvr_prop_read_int("vendor.tv.libdvr.diskey", -1);
+
+  if (diskey == 1)
+      open_param.keylen = 0;
+
+  /*-1:ignore, >=0:enable(force, =tse_dmx) -2:disable(force)*/
+  int ext_tse = dvr_prop_read_int("vendor.tv.libdvr.ext_tse", -1);
+
+  if (ext_tse >= 0) {
+    open_param.flags |= DVR_RECORD_FLAG_EXT_TSEENC;
+    open_param.tse_dmx_dev_id = ext_tse;
+  } else if (ext_tse < -1) {
+    open_param.flags &= ~DVR_RECORD_FLAG_EXT_TSEENC;
+  }
+
+  if (open_param.flags & DVR_RECORD_FLAG_EXT_TSEENC) {
+    /*-1:ignore, 1:enable(force) 0:disable(force)*/
+    int rec_scramb = dvr_prop_read_int("vendor.tv.libdvr.rec_scramb", -1);
+    if (rec_scramb == 1)
+      open_param.flags |= DVR_RECORD_FLAG_SCRAMBLED;
+    else if (rec_scramb == 0)
+      open_param.flags &= ~DVR_RECORD_FLAG_SCRAMBLED;
+  }
+
+  /*-1:ignore, >=0:fta_dmx*/
+  int fta_dmx = dvr_prop_read_int("vendor.tv.libdvr.fta_dmx", -1);
+
+  if (fta_dmx >= 0)
+    open_param.fta_dmx_dev_id = fta_dmx;
 
   error = dvr_record_open(&ctx->record.recorder, &open_param);
   if (error) {
@@ -1605,6 +1665,10 @@ int dvr_wrapper_open_playback (DVR_WrapperPlayback_t *playback, DVR_WrapperPlayb
 
   wrapper_mutex_lock(&ctx->wrapper_lock);
 
+  int block_size = dvr_prop_read_int("vendor.tv.libdvr.blocksize", -1);
+  if (block_size != -1)
+      params->block_size = block_size;
+
   DVR_WRAPPER_INFO("libdvr_api, open_playback (dmx:%d) ..vendor[%d]params->block_size[%d].",
       params->dmx_dev_id, params->vendor, params->block_size);
 
@@ -1743,6 +1807,25 @@ int dvr_wrapper_start_playback (DVR_WrapperPlayback_t playback, DVR_PlaybackFlag
   DVR_RETURN_IF_FALSE(ctx);
 
   wrapper_mutex_lock(&ctx->wrapper_lock);
+
+  /*-1:ignore, 0x2:enable(force, playback) 0:disable(force)*/
+  int indexer_mode = dvr_prop_read_int("vendor.tv.libdvr.indexer", -1);
+
+  if (indexer_mode != -1) {
+    if (indexer_mode & 0x2)
+        flags |= DVR_PLAYBACK_FLAG_INDEXED;
+    else
+        flags &= ~DVR_PLAYBACK_FLAG_INDEXED;
+  }
+
+  /*-1:ignore, 1:enable(force) 0:disable(force)*/
+  int block_mode = dvr_prop_read_int("vendor.tv.libdvr.blockmode", -1);
+
+  if (block_mode == 1) {
+      flags |= DVR_PLAYBACK_FLAG_BLOCKDEC;
+  } else if (block_mode == 0) {
+      flags &= ~DVR_PLAYBACK_FLAG_BLOCKDEC;
+  }
 
   DVR_WRAPPER_INFO("libdvr_api, start_playback (sn:%ld) location:%s"
       " flags:0x%x v/a/ad/sub/pcr(%d:%d %d:%d %d:%d %d:%d %d)",

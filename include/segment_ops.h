@@ -11,6 +11,8 @@ extern "C" {
 #endif
 
 #include "dvr_types.h"
+#include "dvr_indexer.h"
+#include "list.h"
 
 /**\brief Segment handle*/
 typedef void* Segment_Handle_t;
@@ -93,6 +95,7 @@ typedef struct Segment_Ops_s {
    * \return error code on failure
    */
   int (*segment_update_pts)(Segment_Handle_t handle, uint64_t pts, loff_t offset);
+  int (*segment_update_pts_with_index)(Segment_Handle_t handle, uint64_t pts, loff_t offset, dvr_indexer_pusi_t *pusi);
 
   /**\brief Seek the segment to the correct position which match the giving time
    * \param[in] handle, Segment handle

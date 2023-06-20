@@ -38,6 +38,17 @@ typedef enum {
   DVR_RECORD_FLAG_SCRAMBLED = (1 << 0),
   DVR_RECORD_FLAG_ACCURATE  = (1 << 1),
   DVR_RECORD_FLAG_DATAOUT   = (1 << 2),
+  DVR_RECORD_FLAG_INDEXED   = (1 << 3),
+  DVR_RECORD_FLAG_BLOCKENC  = (1 << 4),
+
+  /*
+    Enable TSEENC helper for CAS.
+    TSEENC is one of Non-BLOCKENCs, please be noted.
+  */
+  DVR_RECORD_FLAG_EXT_TSEENC= (1 << 5),
+
+  /*Valid only if DVR_RECORD_FLAG_INDEXED set*/
+  DVR_RECORD_FLAG_INDEXED_IDR_ONLY = (1 << 6),
 } DVR_RecordFlag_t;
 
 /**\brief DVR crypto parity flag*/
@@ -97,6 +108,8 @@ typedef struct {
   int                         notification_time;  /**< DVR record notification time, record module would send a notification when the size of current segment is multiple of this value. Put 0 in this argument if you don't want to receive the notification*/
   DVR_Bool_t                  force_sysclock;     /**< If ture, force to use system clock as PVR index time source. If false, libdvr can determine index time source based on actual situation*/
   loff_t                      guarded_segment_size;   /**< Guarded segment size in bytes. Libdvr will be forcely stopped to write anymore if current segment reaches this size*/
+  int                         fta_dmx_dev_id;     /**< dmx id for fta path, valid if DVR_RECORD_FLAG_INDEXED set, and SC[i]=0 && SC[j]=1 both exist in DVR_RecordSegmentStartParams_t.pids[n].type*/
+  int                         tse_dmx_dev_id;     /**< dmx id for TSE-Encryption path, valid if DVR_RECORD_FLAG_EXT_TSEENC set*/
 } DVR_RecordOpenParams_t;
 
 /**\brief DVR record segment start parameters*/

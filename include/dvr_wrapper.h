@@ -89,6 +89,8 @@ typedef struct {
   int                   flush_size;                      /**< DVR flush size.*/
   int                   ringbuf_size;                    /**< DVR ringbuf size.*/
   DVR_Bool_t            force_sysclock;                  /**< If ture, force to use system clock as PVR index time source. If false, libdvr can determine index time source based on actual situation*/
+  int                   fta_dmx_dev_id;                  /**< Demux for fta path,, valid if DVR_RECORD_FLAG_INDEXED set*/
+  int                   tse_dmx_dev_id;                  /**< Demux for TSE-Encryption path, valid if DVR_RECORD_FLAG_EXT_TSEENC set*/
 } DVR_WrapperRecordOpenParams_t;
 
 typedef struct {
