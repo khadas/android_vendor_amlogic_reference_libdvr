@@ -224,6 +224,32 @@ static int get_diff_time(struct timeval start_tv, struct timeval end_tv)
   return end_tv.tv_sec * 1000 + end_tv.tv_usec / 1000 - start_tv.tv_sec * 1000 - start_tv.tv_usec / 1000;
 }
 
+static int notify_recording_status(DVR_RecordContext_t *p_ctx)
+{
+  DVR_RecordStatus_t record_status;
+
+  SEG_CALL_INIT(&p_ctx->segment_ops);
+
+  memset(&record_status, 0, sizeof(record_status));
+  p_ctx->last_send_size = p_ctx->segment_info.size;
+  p_ctx->last_send_time = p_ctx->segment_info.duration;
+  record_status.state = p_ctx->state;
+  record_status.info.id = p_ctx->segment_info.id;
+  if (p_ctx->index_type == DVR_INDEX_TYPE_LOCAL_CLOCK) {
+    // coverity[self_assign]
+    SEG_CALL_RET(tell_total_time, (p_ctx->segment_handle), record_status.info.duration);
+  } else
+    record_status.info.duration = p_ctx->segment_info.duration;
+  record_status.info.size = p_ctx->segment_info.size;
+  record_status.info.nb_packets = p_ctx->segment_info.size/188;
+  p_ctx->event_notify_fn(DVR_RECORD_EVENT_STATUS, &record_status, p_ctx->event_userdata);
+  DVR_INFO("%s notify record status, state:%d, id:%lld, duration:%ld ms, size:%zu loc[%s]",
+      __func__, record_status.state,
+      record_status.info.id, record_status.info.duration,
+      record_status.info.size, p_ctx->location);
+  return 0;
+}
+
 void *record_thread(void *arg)
 {
   DVR_RecordContext_t *p_ctx = (DVR_RecordContext_t *)arg;
@@ -645,24 +671,7 @@ store_end:
     DVR_Bool_t condD = (p_ctx->state == DVR_RECORD_STATE_STARTED);
     if (((condA1 && condA2) || (condA3 && condA4) || condA5 || condA6)
       && condB && condC && condD) {
-      memset(&record_status, 0, sizeof(record_status));
-      //clock_gettime(CLOCK_MONOTONIC, &end_ts);
-      p_ctx->last_send_size = p_ctx->segment_info.size;
-      p_ctx->last_send_time = p_ctx->segment_info.duration;
-      record_status.state = p_ctx->state;
-      record_status.info.id = p_ctx->segment_info.id;
-      if (p_ctx->index_type == DVR_INDEX_TYPE_LOCAL_CLOCK) {
-        // coverity[self_assign]
-        SEG_CALL_RET(tell_total_time, (p_ctx->segment_handle), record_status.info.duration);
-      } else
-        record_status.info.duration = p_ctx->segment_info.duration;
-      record_status.info.size = p_ctx->segment_info.size;
-      record_status.info.nb_packets = p_ctx->segment_info.size/188;
-      p_ctx->event_notify_fn(DVR_RECORD_EVENT_STATUS, &record_status, p_ctx->event_userdata);
-      DVR_INFO("%s notify record status, state:%d, id:%lld, duration:%ld ms, size:%zu loc[%s]",
-          __func__, record_status.state,
-          record_status.info.id, record_status.info.duration,
-          record_status.info.size, p_ctx->location);
+      notify_recording_status(p_ctx);
     }
     gettimeofday(&t7, NULL);
 #ifdef DEBUG_PERFORMANCE
@@ -675,6 +684,9 @@ store_end:
       usleep(20*1000);
     }
   }
+
+  notify_recording_status(p_ctx);
+
 end:
   free((void *)buf_blk);
   free((void *)buf_out);
