@@ -140,7 +140,7 @@ int segment_open(Segment_OpenParams_t *params, Segment_Handle_t *p_handle)
   memset(dir_name, 0, sizeof(dir_name));
   segment_get_dirname(dir_name, params->location);
 
-  ret = mkdir(dir_name, 0666);
+  ret = mkdir(dir_name, 0770);
   if (ret == -1) {
     DVR_WARN("mkdir of %s returns %d due to errno:%d,%s",
         dir_name,ret,errno,strerror(errno));
