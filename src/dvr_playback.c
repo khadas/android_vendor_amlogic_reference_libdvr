@@ -1099,7 +1099,9 @@ static void* _dvr_playback_thread(void *arg)
             player->play_flag = player->play_flag & (~DVR_PLAYBACK_STARTED_PAUSEDLIVE);
             player->first_frame = 0;
             AmTsPlayer_setTrickMode(player->handle, AV_VIDEO_TRICK_MODE_NONE);
-            AmTsPlayer_pauseVideoDecoding(player->handle);
+            if (player->has_video == DVR_TRUE) {
+              AmTsPlayer_pauseVideoDecoding(player->handle);
+            }
             AmTsPlayer_pauseAudioDecoding(player->handle);
 
             // Audio is unmuted here, for it was muted before receiving first frame event.
