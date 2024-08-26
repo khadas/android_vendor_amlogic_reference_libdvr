@@ -552,7 +552,7 @@ static inline void list_splice_tail_init(struct list_head *list,
 #define list_for_each_entry_safe(pos, n, head, member)            \
     for (pos = list_entry((head)->c_next, typeof(*pos), member),    \
         n = list_entry(pos->member.c_next, typeof(*pos), member);    \
-         &pos->member != (head);                     \
+         (pos > 0) && &pos->member != (head);                     \
          pos = n, n = list_entry(n->member.c_next, typeof(*n), member))
 
 /**

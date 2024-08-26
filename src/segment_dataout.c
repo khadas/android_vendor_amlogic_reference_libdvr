@@ -80,14 +80,11 @@ ssize_t segment_dataout_write(Segment_Handle_t handle, void *buf, size_t count)
 
 loff_t segment_dataout_tell_total_time(Segment_Handle_t handle)
 {
-  uint64_t pts = ULLONG_MAX;
   Segment_Context_t *p_ctx = (Segment_Context_t *)handle;
 
   DVR_RETURN_IF_FALSE(p_ctx);
 
-  pts = p_ctx->cur_time;
-
-  return pts;
+  return p_ctx->cur_time;
 }
 
 int segment_dataout_store_info(Segment_Handle_t handle, Segment_StoreInfo_t *p_info)

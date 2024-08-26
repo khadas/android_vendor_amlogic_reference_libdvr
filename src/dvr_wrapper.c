@@ -852,14 +852,10 @@ static int wrapper_addPlaybackSegment(DVR_WrapperCtx_t *ctx,
     DVR_PlaybackSegmentFlag_t flags)
 {
   DVR_WrapperPlaybackSegmentInfo_t *p_seg;
-  int error;
-
-  error = 0;
   p_seg = (DVR_WrapperPlaybackSegmentInfo_t *)calloc(1, sizeof(DVR_WrapperPlaybackSegmentInfo_t));
   if (!p_seg) {
-    error = DVR_FAILURE;
     DVR_WRAPPER_INFO("memory fail\n");
-    return error;
+    return DVR_FAILURE;
   }
 
   /*copy the original segment info*/
@@ -879,7 +875,7 @@ static int wrapper_addPlaybackSegment(DVR_WrapperCtx_t *ctx,
   list_add(p_seg, &ctx->segments);
   DVR_WRAPPER_INFO("start to add segment %lld\n", p_seg->playback_info.segment_id);
 
-  error = dvr_playback_add_segment(ctx->playback.player, &p_seg->playback_info);
+  int error = dvr_playback_add_segment(ctx->playback.player, &p_seg->playback_info);
   if (error) {
     DVR_WRAPPER_INFO("fail to add segment %lld (%d)\n", p_seg->playback_info.segment_id, error);
   } else {
@@ -1689,8 +1685,6 @@ int dvr_wrapper_start_playback (DVR_WrapperPlayback_t playback, DVR_PlaybackFlag
   DVR_RETURN_IF_FALSE(playback);
   DVR_RETURN_IF_FALSE(p_pids);
 
-  ctx_record = NULL;
-
   /*lock the recorder to avoid changing the recording segments*/
   ctx_record = ctx_getRecord(sn_timeshift_record);
 
@@ -1929,10 +1923,8 @@ int dvr_wrapper_start_playback (DVR_WrapperPlayback_t playback, DVR_PlaybackFlag
         DVR_RecordSegmentInfo_t *segment_tmp = NULL;
         list_for_each_entry_safe(segment, segment_tmp, &info_list, head)
         {
-            if (segment) {
-              list_del(&segment->head);
-              free(segment);
-            }
+          list_del(&segment->head);
+          free(segment);
         }
     }
 
@@ -2478,6 +2470,7 @@ int dvr_wrapper_get_playback_status(DVR_WrapperPlayback_t playback, DVR_WrapperP
 
   WRAPPER_RETURN_IF_FALSE_WITH_UNLOCK(ctx_valid(ctx), &ctx->wrapper_lock);
 
+  memset((void*)&play_status,0,sizeof(DVR_PlaybackStatus_t));
   dvr_playback_get_status(ctx->playback.player, &play_status);
 
   ctx->playback.seg_status = play_status;
@@ -2539,7 +2532,7 @@ int dvr_wrapper_segment_del_by_location (const char *location)
   DVR_RETURN_IF_FALSE(location);
 
   /*del the stats file*/
-  sprintf(fpath, "%s.stats", location);
+  snprintf(fpath, DVR_MAX_LOCATION_SIZE-6, "%s.stats", location);
   unlink(fpath);
 
   return dvr_segment_del_by_location(location);
@@ -2557,7 +2550,7 @@ int dvr_wrapper_segment_get_info_by_location (const char *location, DVR_WrapperI
     memset(p_info, 0, sizeof(p_info[0]));
 
   memset(fpath, 0, sizeof(fpath));
-  sprintf(fpath, "%s.stats", location);
+  snprintf(fpath, DVR_MAX_LOCATION_SIZE-6, "%s.stats", location);
 
   /*stats file exists*/
   if ((fp = fopen(fpath, "r"))) {
@@ -2668,10 +2661,8 @@ int dvr_wrapper_segment_get_info_by_location (const char *location, DVR_WrapperI
       DVR_RecordSegmentInfo_t *segment_tmp = NULL;
       list_for_each_entry_safe(segment, segment_tmp, &info_list, head)
       {
-          if (segment) {
-            list_del(&segment->head);
-            free(segment);
-          }
+        list_del(&segment->head);
+        free(segment);
       }
     }
     free(p_ids);
@@ -2742,7 +2733,7 @@ static int wrapper_saveRecordStatistics(const char *location, DVR_WrapperRecordS
   DVR_RETURN_IF_FALSE(location);
   DVR_RETURN_IF_FALSE(p_status);
 
-  sprintf(fpath, "%s.stats", location);
+  snprintf(fpath, DVR_MAX_LOCATION_SIZE-6, "%s.stats", location);
 
   /*stats file*/
   if ((fp = fopen(fpath, "w"))) {
@@ -2779,6 +2770,7 @@ static inline int record_startNextSegment(DVR_WrapperCtx_t *ctx)
       ctx->record.param_update.segment.nb_pids++;
     }
   }
+  memset((void*)&seg_info,0,sizeof(DVR_RecordSegmentInfo_t));
   error = dvr_record_next_segment(ctx->record.recorder, &ctx->record.param_update, &seg_info);
   {
     DVR_RecordSegmentInfo_t new_seg_info =

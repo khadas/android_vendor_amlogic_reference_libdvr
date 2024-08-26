@@ -156,7 +156,7 @@ int dvr_segment_get_list(const char *location, uint32_t *p_segment_nb, uint64_t 
   DVR_RETURN_IF_FALSE(pp_segment_ids);
 
   memset(fpath, 0, sizeof(fpath));
-  sprintf(fpath, "%s.list", location);
+  snprintf(fpath, DVR_MAX_LOCATION_SIZE-5, "%s.list", location);
 
   fp = fopen(fpath, "r");
   if (fp != NULL) { /*the list file exists*/
@@ -181,7 +181,7 @@ int dvr_segment_get_list(const char *location, uint32_t *p_segment_nb, uint64_t 
   } else { /*the list file does not exist*/
     uint32_t id = 0;
     memset(cmd, 0, sizeof(cmd));
-    sprintf(cmd, "ls -l \"%s\"-*.ts | wc -l", location);
+    snprintf(cmd, DVR_MAX_LOCATION_SIZE+44, "ls -l \"%s\"-*.ts | wc -l", location);
     fp = popen(cmd, "r");
     DVR_RETURN_IF_FALSE(fp);
     memset(buf, 0, sizeof(buf));
@@ -198,7 +198,7 @@ int dvr_segment_get_list(const char *location, uint32_t *p_segment_nb, uint64_t 
 
     /*try to get the 1st segment id*/
     memset(cmd, 0, sizeof(cmd));
-    sprintf(cmd, "ls \"%s\"-*.ts", location);
+    snprintf(cmd, DVR_MAX_LOCATION_SIZE+55,"ls \"%s\"-*.ts", location);
     fp = popen(cmd, "r");
     DVR_RETURN_IF_FALSE(fp);
     memset(buf, 0, sizeof(buf));
@@ -239,7 +239,7 @@ int dvr_segment_get_info(const char *location, uint64_t segment_id, DVR_RecordSe
 {
   int ret;
   Segment_OpenParams_t open_params;
-  Segment_Handle_t segment_handle;
+  Segment_Handle_t segment_handle = NULL;
 
   DVR_RETURN_IF_FALSE(location);
   DVR_RETURN_IF_FALSE(p_info);
@@ -274,7 +274,7 @@ int dvr_segment_get_allInfo(const char *location, struct list_head *list)
 {
   int ret;
   Segment_OpenParams_t open_params;
-  Segment_Handle_t segment_handle;
+  Segment_Handle_t segment_handle = NULL;
 
   DVR_RETURN_IF_FALSE(location);
   DVR_RETURN_IF_FALSE(list);
@@ -322,7 +322,7 @@ int dvr_segment_link_op(const char *location, uint32_t nb_segments, uint64_t *p_
 
   DVR_INFO("%s op[%d] location:%s, nb_segments:%d", __func__, op, location, nb_segments);
   memset(fpath, 0, sizeof(fpath));
-  sprintf(fpath, "%s.list", location);
+  snprintf(fpath, DVR_MAX_LOCATION_SIZE-5, "%s.list", location);
   fp = fopen(fpath, (op == SEGMENT_OP_ADD) ? "a+" : "w+");
   if (!fp) {
     DVR_INFO("failed to open list file, err:%d:%s", errno, strerror(errno));

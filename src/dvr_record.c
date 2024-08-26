@@ -310,6 +310,7 @@ void *record_thread(void *arg)
     DVR_INFO("%s, malloc failed", __func__);
     return NULL;
   }
+  memset(buf,0,block_size);
 
   if (p_ctx->is_secure_mode) {
     buf_out = (uint8_t *)malloc(p_ctx->secbuf_size + 188);
@@ -349,7 +350,7 @@ void *record_thread(void *arg)
       if (p_ctx->is_new_dmx) {
         /* We resolve the below invoke for dvbcore to be under safety status */
         memset(&new_dmx_secure_buf, 0, sizeof(new_dmx_secure_buf));
-        len = record_device_read(p_ctx->dev_handle, &new_dmx_secure_buf,
+        record_device_read(p_ctx->dev_handle, &new_dmx_secure_buf,
             sizeof(new_dmx_secure_buf), 10);
 
         /* Read data from secure demux TA */
@@ -420,6 +421,7 @@ void *record_thread(void *arg)
       gettimeofday(&t3, NULL);
       /* Out buffer length may not equal in buffer length */
       if (crypto_params.output_size > 0) {
+        // coverity[self_assign]
         SEG_CALL_RET(write, (p_ctx->segment_handle, buf_out, crypto_params.output_size), ret);
         len = crypto_params.output_size;
       } else {
@@ -431,6 +433,7 @@ void *record_thread(void *arg)
       am_crypt_des_crypt(p_ctx->cryptor, buf_out, buf, &crypt_len, 0);
       len = crypt_len;
       gettimeofday(&t3, NULL);
+      // coverity[self_assign]
       SEG_CALL_RET(write, (p_ctx->segment_handle, buf_out, len), ret);
     } else {
       if (first_read == 0) {
@@ -438,6 +441,7 @@ void *record_thread(void *arg)
         DVR_INFO("%s：%d,first read ts", __func__,__LINE__);
       }
       gettimeofday(&t3, NULL);
+      // coverity[self_assign]
       SEG_CALL_RET(write, (p_ctx->segment_handle, buf, len), ret);
     }
     gettimeofday(&t4, NULL);
@@ -457,6 +461,7 @@ void *record_thread(void *arg)
     if (len > 0 && SEG_CALL_IS_VALID(tell_position)) {
       /* Do time index */
       uint8_t *index_buf = (p_ctx->enc_func || p_ctx->cryptor)? buf_out : buf;
+      // coverity[self_assign]
       SEG_CALL_RET(tell_position, (p_ctx->segment_handle), pos);
       has_pcr = record_do_pcr_index(p_ctx, index_buf, len);
       if (has_pcr == 0 && p_ctx->index_type == DVR_INDEX_TYPE_INVALID) {
@@ -492,6 +497,7 @@ void *record_thread(void *arg)
 
       /*Duration need use pcr to calculate, todo...*/
       if (p_ctx->index_type == DVR_INDEX_TYPE_PCR) {
+        // coverity[self_assign]
         SEG_CALL_RET(tell_total_time, (p_ctx->segment_handle), p_ctx->segment_info.duration);
         if (pre_time == 0)
           pre_time = p_ctx->segment_info.duration;
@@ -509,10 +515,12 @@ void *record_thread(void *arg)
           p_ctx->check_pts_count == CHECK_PTS_MAX_COUNT) {
         DVR_INFO("%s change time from pcr to local time", __func__);
         if (pcr_rec_len == 0) {
+          // coverity[self_assign]
           SEG_CALL_RET(tell_total_time, (p_ctx->segment_handle), pcr_rec_len);
         }
         p_ctx->index_type = DVR_INDEX_TYPE_LOCAL_CLOCK;
         if (pcr_rec_len == 0) {
+          // coverity[self_assign]
           SEG_CALL_RET(tell_total_time, (p_ctx->segment_handle), pcr_rec_len);
         }
         clock_gettime(CLOCK_MONOTONIC, &start_ts);
@@ -525,6 +533,7 @@ void *record_thread(void *arg)
          if (diff > 3000) {
             DVR_INFO("%s no pcr change time from pcr to local time diff[%d]", __func__, diff);
             if (pcr_rec_len == 0) {
+              // coverity[self_assign]
               SEG_CALL_RET(tell_total_time, (p_ctx->segment_handle), pcr_rec_len);
             }
             p_ctx->index_type = DVR_INDEX_TYPE_LOCAL_CLOCK;
@@ -536,6 +545,7 @@ void *record_thread(void *arg)
         pre_time = p_ctx->segment_info.duration + DVR_STORE_INFO_TIME;
         time_t duration = p_ctx->segment_info.duration;
         if (p_ctx->index_type == DVR_INDEX_TYPE_LOCAL_CLOCK) {
+          // coverity[self_assign]
           SEG_CALL_RET(tell_total_time, (p_ctx->segment_handle), p_ctx->segment_info.duration);
         }
         SEG_CALL(store_info, (p_ctx->segment_handle, &p_ctx->segment_info));
@@ -564,6 +574,7 @@ void *record_thread(void *arg)
       record_status.state = p_ctx->state;
       record_status.info.id = p_ctx->segment_info.id;
       if (p_ctx->index_type == DVR_INDEX_TYPE_LOCAL_CLOCK) {
+        // coverity[self_assign]
         SEG_CALL_RET(tell_total_time, (p_ctx->segment_handle), record_status.info.duration);
       } else
         record_status.info.duration = p_ctx->segment_info.duration;
@@ -813,12 +824,14 @@ int dvr_record_start_segment(DVR_RecordHandle_t handle, DVR_RecordStartParams_t 
     open_params.mode = SEGMENT_MODE_WRITE;
     open_params.force_sysclock = p_ctx->force_sysclock;
 
+    // coverity[self_assign]
     SEG_CALL_RET(open, (&open_params, &p_ctx->segment_handle), ret);
     DVR_RETURN_IF_FALSE(ret == DVR_SUCCESS);
 
     if (SEG_CALL_IS_VALID(ioctl)) {
       DVR_Control_t *pc;
       list_for_each_entry(pc, &p_ctx->segment_ctrls, head) {
+        // coverity[self_assign]
         SEG_CALL_RET(ioctl, (p_ctx->segment_handle, pc->cmd, pc->data, pc->size), ret);
         DVR_RETURN_IF_FALSE(ret == DVR_SUCCESS);
       }
@@ -847,6 +860,7 @@ int dvr_record_start_segment(DVR_RecordHandle_t handle, DVR_RecordStartParams_t 
     DVR_RETURN_IF_FALSE(ret == DVR_SUCCESS);
   }
 
+  // coverity[self_assign]
   SEG_CALL_RET(store_info, (p_ctx->segment_handle, &p_ctx->segment_info), ret);
   DVR_RETURN_IF_FALSE(ret == DVR_SUCCESS);
 
@@ -895,11 +909,13 @@ int dvr_record_next_segment(DVR_RecordHandle_t handle, DVR_RecordStartParams_t *
     }
   }
 
+  // coverity[self_assign]
   SEG_CALL_RET(tell_total_time, (p_ctx->segment_handle), p_ctx->segment_info.duration);
 
   /*Update segment info*/
   memcpy(p_info, &p_ctx->segment_info, sizeof(p_ctx->segment_info));
 
+  // coverity[self_assign]
   SEG_CALL_RET(store_info, (p_ctx->segment_handle, p_info), ret);
   DVR_RETURN_IF_FALSE(ret == DVR_SUCCESS);
 
@@ -909,6 +925,7 @@ int dvr_record_next_segment(DVR_RecordHandle_t handle, DVR_RecordStartParams_t *
       __func__, p_info->id, p_info->nb_pids, p_info->duration, p_info->size, p_info->nb_packets, params->segment.nb_pids);
 
   /*Close current segment*/
+  // coverity[self_assign]
   SEG_CALL_RET(close, (p_ctx->segment_handle), ret);
   DVR_RETURN_IF_FALSE(ret == DVR_SUCCESS);
 
@@ -925,6 +942,7 @@ int dvr_record_next_segment(DVR_RecordHandle_t handle, DVR_RecordStartParams_t *
     open_params.force_sysclock = p_ctx->force_sysclock;
 
     DVR_INFO("%s: p_ctx->location:%s  params->location:%s", __func__, p_ctx->location,params->location);
+    // coverity[self_assign]
     SEG_CALL_RET(open, (&open_params, &p_ctx->segment_handle), ret);
     DVR_RETURN_IF_FALSE(ret == DVR_SUCCESS);
 
@@ -932,6 +950,7 @@ int dvr_record_next_segment(DVR_RecordHandle_t handle, DVR_RecordStartParams_t *
       DVR_Control_t *pc;
       list_for_each_entry(pc, &p_ctx->segment_ctrls, head) {
         DVR_INFO("%s, replay ctrl[cmd:%d]", __func__, pc->cmd);
+        // coverity[self_assign]
         SEG_CALL_RET(ioctl, (p_ctx->segment_handle, pc->cmd, pc->data, pc->size), ret);
         DVR_RETURN_IF_FALSE(ret == DVR_SUCCESS);
       }
@@ -976,6 +995,7 @@ int dvr_record_next_segment(DVR_RecordHandle_t handle, DVR_RecordStartParams_t *
   //DVR_RETURN_IF_FALSE(ret == DVR_SUCCESS);
 
   /*Update segment info*/
+  // coverity[self_assign]
   SEG_CALL_RET(store_info, (p_ctx->segment_handle, &p_ctx->segment_info), ret);
   DVR_RETURN_IF_FALSE(ret == DVR_SUCCESS);
 
@@ -1035,11 +1055,13 @@ int dvr_record_stop_segment(DVR_RecordHandle_t handle, DVR_RecordSegmentInfo_t *
     }
   }
 
+  // coverity[self_assign]
   SEG_CALL_RET(tell_total_time, (p_ctx->segment_handle), p_ctx->segment_info.duration);
 
   /*Update segment info*/
   memcpy(p_info, &p_ctx->segment_info, sizeof(p_ctx->segment_info));
 
+  // coverity[self_assign]
   SEG_CALL_RET(store_info, (p_ctx->segment_handle, p_info), ret);
   if (ret != DVR_SUCCESS)
     goto end;
@@ -1050,6 +1072,7 @@ int dvr_record_stop_segment(DVR_RecordHandle_t handle, DVR_RecordSegmentInfo_t *
       __func__, p_info->id, p_info->nb_pids, p_info->duration, p_info->size, p_info->nb_packets);
 
 end:
+  // coverity[self_assign]
   SEG_CALL_RET(close, (p_ctx->segment_handle), ret);
   p_ctx->segment_handle = NULL;
   DVR_RETURN_IF_FALSE(ret == DVR_SUCCESS);
@@ -1127,6 +1150,7 @@ int dvr_record_write(DVR_RecordHandle_t handle, void *buffer, uint32_t len)
     /* Pull VOD record should use PCR time index */
     DVR_INFO("%s has no pcr, can NOT do time index", __func__);
   }
+  // coverity[self_assign]
   SEG_CALL_RET(write, (p_ctx->segment_handle, buffer, len), ret);
   if (ret != len) {
     DVR_INFO("%s write error ret:%d len:%d", __func__, ret, len);
@@ -1248,6 +1272,7 @@ int dvr_record_ioctl(DVR_RecordHandle_t handle, unsigned int cmd, void *data, si
 
   if (SEG_CALL_IS_VALID(ioctl)) {
     if (p_ctx->segment_handle) {
+      // coverity[self_assign]
       SEG_CALL_RET(ioctl, (p_ctx->segment_handle, cmd, data, size), ret);
     }
 
