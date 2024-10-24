@@ -1,4 +1,4 @@
-OUTPUT_FILES := libamdvr.so am_fend_test am_dmx_test am_smc_test dvr_wrapper_test
+OUTPUT_FILES := libamdvr.so am_fend_test am_dmx_test dvr_wrapper_test
 
 CFLAGS  := -Wall -O2 -fPIC -Iinclude
 LDFLAGS := -L$(TARGET_DIR)/usr/lib -lmediahal_tsplayer -laudio_client -llog -lpthread -ldl
@@ -80,8 +80,6 @@ install: $(OUTPUT_FILES)
 	install -m 0755 $(OUT_DIR)/am_fend_test $(TARGET_DIR)/usr/bin
 	install -m 0755 $(OUT_DIR)/am_dmx_test $(STAGING_DIR)/usr/bin
 	install -m 0755 $(OUT_DIR)/am_dmx_test $(TARGET_DIR)/usr/bin
-	install -m 0755 $(OUT_DIR)/am_smc_test $(STAGING_DIR)/usr/bin
-	install -m 0755 $(OUT_DIR)/am_smc_test $(TARGET_DIR)/usr/bin
 	install -m 0755 $(OUT_DIR)/dvr_wrapper_test $(STAGING_DIR)/usr/bin
 	install -m 0755 $(OUT_DIR)/dvr_wrapper_test $(TARGET_DIR)/usr/bin
 	# install headers
