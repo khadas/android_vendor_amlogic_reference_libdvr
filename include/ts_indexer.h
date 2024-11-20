@@ -1,6 +1,10 @@
-/**
- * \file
- * TS indexer.
+/*
+ * Copyright (c) 2020 Amlogic, Inc. All rights reserved.
+ *
+ * This source code is subject to the terms and conditions defined in the
+ * file 'LICENSE' which is part of this source code package.
+ *
+ * ts_indexer.h
  */
 
 #ifndef _TS_INDEXER_H_
@@ -12,11 +16,11 @@
 extern "C" {
 #endif
 
-/**Video format*/
 typedef enum {
   TS_INDEXER_VIDEO_FORMAT_MPEG2, /**< MPEG2*/
   TS_INDEXER_VIDEO_FORMAT_H264,  /**< H264*/
-  TS_INDEXER_VIDEO_FORMAT_HEVC   /**< HEVC*/
+  TS_INDEXER_VIDEO_FORMAT_HEVC,  /**< HEVC*/
+  TS_INDEXER_VIDEO_FORMAT_INVALID/**< Invalid*/
 } TS_Indexer_StreamFormat_t;
 
 /**Event type.*/
@@ -53,24 +57,41 @@ typedef enum {
   TS_INDEXER_STATE_PES_I_FRAME  /**< PES I-frame state.*/
 } TS_Indexer_State_t;
 
-/**Event.*/
-typedef struct {
-  TS_Indexer_EventType_t type;   /**< Event type.*/
-  int                    pid;    /**< The PID of the stream.*/
-  uint64_t               offset; /**< the TS packet offset of this event.*/
-  uint64_t               pts;    /**< The PTS of this frame.*/
-} TS_Indexer_Event_t;
+/**TS indexer PUSI state.*/
+typedef enum {
+  TS_INDEXER_PUSI_NONE,        /**< PUSI Init state.*/
+  TS_INDEXER_PUSI_PARSING,     /**< PUSI Parsing state.*/
+  TS_INDEXER_PUSI_DONE,        /**< PUSI Parse done state.*/
+  TS_INDEXER_PUSI_INVALID      /**< PUSI Invalid state.*/
+} TS_Indexer_Pusi_State_t;
+
+/**TS indexer ringbuffer.*/
+typedef struct
+{
+  uint8_t *buffer;              /**< DVR record output buffer*/
+  size_t len;                   /**< DVR record output buffer length*/
+  size_t w_offset;              /**< DVR record output write offset*/
+  size_t r_offset;              /**< TS indexer read offset*/
+  size_t size;                  /**< DVR record data length*/
+} TS_Indexer_RingBuffer_t;
+
+/**PUSI.*/
+typedef struct
+{
+  size_t start;                 /**< start position of PUSI */
+  size_t end;                   /**< end position of PUSI*/
+  int flags;                    /**< index INDEX_PUSI/INDEX_PTS/INDEX_IFRAME etc.*/
+  uint64_t pts;                 /**< PTS of the PUSI*/
+  TS_Indexer_Pusi_State_t state;/**< index valid flag*/
+} TS_Indexer_Pusi_t;
 
 /**TS indexer.*/
 typedef struct TS_Indexer_s TS_Indexer_t;
 
-/**Event callback function.*/
-typedef void (*TS_Indexer_EventCallback_t) (TS_Indexer_t *ts_indexer, TS_Indexer_Event_t *event);
-
 /**PES parser.*/
 typedef struct {
   uint64_t                      pts;            /**< The a/v PTS.*/
-  uint64_t                      offset;         /**< The current offset.*/
+  size_t                      offset;           /**< The current offset.*/
   uint8_t                       data[184+16];   /**< The PES data.*/
   int                           len;            /**< The length of PES data`.*/
   TS_Indexer_State_t            state;          /**< The stream state.*/
@@ -81,15 +102,18 @@ typedef struct {
   int                           pid;    /**< The a/v PID.*/
   TS_Indexer_StreamFormat_t     format; /**< The a/v format.*/
   PESParser                     PES;    /**< The PES parser.*/
-  uint64_t                      offset; /**< The offset of packet with start indicator.*/
+  size_t                      offset;   /**< The offset of packet with start indicator.*/
 } TSParser;
 
 /**TS indexer.*/
 struct TS_Indexer_s {
-  TSParser               video_parser;  /**< The video parser.*/
-  TSParser               audio_parser;  /**< The audio parser.*/
-  uint64_t                      offset; /**< The current offset.*/
-  TS_Indexer_EventCallback_t callback;  /**< The event callback function.*/
+  TSParser                  video_parser;   /**< The video parser.*/
+  TSParser                  audio_parser;   /**< The audio parser.*/
+  uint64_t                  offset;         /**< The current offset.*/
+  TS_Indexer_RingBuffer_t   *ringbuffer;    /**< The ringbuffer.*/
+  TS_Indexer_Pusi_t         *pusi;          /**< The PUSI list*/
+  int                       pusi_cur_idx;   /**< The PUSI current index*/
+  int                       pusi_max_cnt;   /**< The PUSI count*/
 };
 
 /**
@@ -103,6 +127,8 @@ int ts_indexer_init (TS_Indexer_t *ts_indexer);
 /**
  * Release the TS indexer.
  * \param ts_indexer The TS indexer to be released.
+ * \retval 0 On success.
+ * \retval -1 On error.
  */
 void ts_indexer_destroy (TS_Indexer_t *ts_indexer);
 
@@ -134,22 +160,18 @@ int ts_indexer_set_video_pid (TS_Indexer_t *ts_indexer, int pid);
 int ts_indexer_set_audio_pid (TS_Indexer_t *ts_indexer, int pid);
 
 /**
- * Set the event callback function.
- * \param ts_indexer The TS indexer.
- * \param callback The event callback function.
- * \retval 0 On success.
- * \retval -1 On error.
- */
-int ts_indexer_set_event_callback (TS_Indexer_t *ts_indexer, TS_Indexer_EventCallback_t callback);
-
-/**
  * Parse the TS stream and generate the index data.
  * \param ts_indexer The TS indexer.
- * \param data The TS data.
- * \param len The length of the TS data in bytes.
+ * \param ringbuf The TS ring buffer.
+ * \param pusi The PUSI list
+ * \param pusi_max_cnt The maximum PUSI count
  * \return The left TS data length of bytes.
  */
-int ts_indexer_parse (TS_Indexer_t *ts_indexer, uint8_t *data, int len);
+int ts_indexer_parse (
+    TS_Indexer_t *ts_indexer,
+    TS_Indexer_RingBuffer_t *ringbuf,
+    TS_Indexer_Pusi_t *pusi,
+    int pusi_max_cnt);
 
 #ifdef __cplusplus
 }

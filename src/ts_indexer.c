@@ -1,19 +1,20 @@
+/*
+ * Copyright (c) 2020 Amlogic, Inc. All rights reserved.
+ *
+ * This source code is subject to the terms and conditions defined in the
+ * file 'LICENSE' which is part of this source code package.
+ *
+ * ts_indexer.c
+ */
+
 #include <stdio.h>
 #include <string.h>
+#include "dvr_record.h"
+#include "dvr_types.h"
 #include "ts_indexer.h"
 #include "bitstrm.h"
 
 #define TS_PKT_SIZE (188)
-
-//#define TS_INDEXER_DEBUG
-#ifdef TS_INDEXER_DEBUG
-#define INF(fmt, ...) fprintf(stdout, fmt, ##__VA_ARGS__)
-#else
-#define INF(fmt, ...)
-#endif
-
-#define ERR(fmt, ...) fprintf(stderr, fmt, ##__VA_ARGS__)
-
 #define NAL_TYPE_NON_IDR    1  // 非 IDR NALU 类型
 #define NAL_TYPE_IDR        5  // IDR NALU 类型
 
@@ -51,7 +52,6 @@ ts_indexer_init (TS_Indexer_t *ts_indexer)
 
   memcpy(&ts_indexer->video_parser, &init_parser, sizeof(TSParser));
   memcpy(&ts_indexer->audio_parser, &init_parser, sizeof(TSParser));
-  ts_indexer->callback     = NULL;
   ts_indexer->offset       = 0;
 
   return 0;
@@ -134,21 +134,6 @@ ts_indexer_set_audio_pid (TS_Indexer_t *ts_indexer, int pid)
   return 0;
 }
 
-/**
- * Set the event callback function.
- * \param ts_indexer The TS indexer.
- * \param callback The event callback function.
- * \retval 0 On success.
- * \retval -1 On error.
- */
-int
-ts_indexer_set_event_callback (TS_Indexer_t *ts_indexer, TS_Indexer_EventCallback_t callback)
-{
-  ts_indexer->callback = callback;
-
-  return 0;
-}
-
 static void find_mpeg(uint8_t *data, int len, TS_Indexer_t *indexer, TSParser *stream)
 {
   int i;
@@ -161,7 +146,6 @@ static void find_mpeg(uint8_t *data, int len, TS_Indexer_t *indexer, TSParser *s
   uint8_t arr[4] = {0x00, 0x00, 0x01, 0x00};
   // start code of sequence header
   uint8_t arr1[4] = {0x00, 0x00, 0x01, 0xb3};
-  TS_Indexer_Event_t event;
 
   /* mpeg header needs at least 4 bytes */
   if (left < 4) {
@@ -169,10 +153,6 @@ static void find_mpeg(uint8_t *data, int len, TS_Indexer_t *indexer, TSParser *s
     stream->PES.len = left;
     return;
   }
-
-  memset(&event, 0, sizeof(event));
-  event.pid = stream->pid;
-  event.offset = stream->offset;
 
   for (i = 0; i < 4; ++i) {
     needle += (arr[i] << (8 * i));
@@ -184,7 +164,7 @@ static void find_mpeg(uint8_t *data, int len, TS_Indexer_t *indexer, TSParser *s
 
   for (i = 0; i < haystack_len - sizeof(needle) + 1;) {
     if (left < 5) {
-      INF("MPEG2 picture header across TS Packet\n");
+      //DVR_INFO("MPEG2 picture header across TS Packet\n");
 
       /* MEPG2 picture header across TS packet, should cache the left data */
       memcpy(&stream->PES.data[0], haystack + i, left);
@@ -197,18 +177,19 @@ static void find_mpeg(uint8_t *data, int len, TS_Indexer_t *indexer, TSParser *s
       int frame_type = (haystack[i + 5] >> 3) & 0x7;
       switch (frame_type) {
         case 1:
-            INF("I frame found, offset: %lx\n", event.offset);
-            event.type = TS_INDEXER_EVENT_TYPE_MPEG2_I_FRAME;
+            indexer->pusi[indexer->pusi_cur_idx].flags |= DVR_INDEX_IFRAME;
+            DVR_INFO("I frame found, offset: %zx, pusi[%d] flags: %d\n",
+                stream->offset,
+                indexer->pusi_cur_idx,
+                indexer->pusi[indexer->pusi_cur_idx].flags);
             break;
 
         case 2:
-            INF("P frame found, offset: %lx\n", event.offset);
-            event.type = TS_INDEXER_EVENT_TYPE_MPEG2_P_FRAME;
+            DVR_INFO("P frame found, offset: %zx\n", stream->offset);
             break;
 
         case 3:
-            INF("B frame found, offset: %lx\n", event.offset);
-            event.type = TS_INDEXER_EVENT_TYPE_MPEG2_B_FRAME;
+            DVR_INFO("B frame found, offset: %zx\n", stream->offset);
             break;
 
         default:
@@ -218,21 +199,10 @@ static void find_mpeg(uint8_t *data, int len, TS_Indexer_t *indexer, TSParser *s
 
       }
 
-      event.pts = stream->PES.pts;
-      if (indexer->callback) {
-        indexer->callback(indexer, &event);
-      }
-
       i += 5;
       left -= 5;
     } else if (*(uint32_t *)(haystack + i) == needle1) {
       // sequence header found
-      event.type = TS_INDEXER_EVENT_TYPE_MPEG2_SEQUENCE;
-      event.pts = stream->PES.pts;
-      if (indexer->callback) {
-        indexer->callback(indexer, &event);
-      }
-
       i += 5;
       left -= 5;
     } else {
@@ -249,7 +219,7 @@ static void find_mpeg(uint8_t *data, int len, TS_Indexer_t *indexer, TSParser *s
   }
 }
 
-static uint8_t *get_nalu(uint8_t *data, size_t len, size_t *nalu_len, uint8_t is_hevc)
+static uint8_t *get_nalu(uint8_t *data, size_t len, size_t *nalu_len)
 {
   size_t i = 0;
   uint8_t *p = data;
@@ -257,14 +227,14 @@ static uint8_t *get_nalu(uint8_t *data, size_t len, size_t *nalu_len, uint8_t is
   if (len == 0)
     return NULL;
 
-  //INF("%s enter, len:%#lx\n", __func__, len);
+  //DVR_INFO("%s enter, len:%#x\n", __func__, len);
   while (i < len - 4) {
     if (p[i] == 0x00 && p[i+1] == 0x00 && p[i+2] == 0x01) {
       uint8_t *frame_data = data + i;
       size_t frame_data_len = 0;
 
       i += 4;
-      //INF("%s start code prefix\n", __func__);
+      //DVR_INFO("%s start code prefix\n", __func__);
       for (size_t j = i ; j < len - 4; ++j) {
         if (p[j] == 0x00 && p[j+1] == 0x00 && p[j+2] == 0x01) {
           frame_data_len = j - i;
@@ -326,15 +296,10 @@ uint32_t reverseBytes(uint32_t num)
 
 static void find_h264(uint8_t *data, size_t len, TS_Indexer_t *indexer, TSParser *stream)
 {
-  TS_Indexer_Event_t event;
   uint8_t *nalu = data;
   size_t pes_data_len = len;
   size_t nalu_len;
   uint8_t *p = NULL;
-
-  memset(&event, 0, sizeof(event));
-  event.pid = stream->pid;
-  event.offset = stream->offset;
 
   for (;;) {
     int left = pes_data_len - (nalu - data);
@@ -344,7 +309,7 @@ static void find_h264(uint8_t *data, size_t len, TS_Indexer_t *indexer, TSParser
       break;
     }
 
-    nalu = get_nalu(nalu, left, &nalu_len, 0);
+    nalu = get_nalu(nalu, left, &nalu_len);
     if (nalu == NULL)
       break;
 
@@ -365,46 +330,48 @@ static void find_h264(uint8_t *data, size_t len, TS_Indexer_t *indexer, TSParser
       u2_first_mb_in_slice = golomb_uev(pu4_bitstrm_ofst, &reverseNum);
       slice_type = golomb_uev(pu4_bitstrm_ofst, &reverseNum);
 
-      event.pts = stream->PES.pts;
       if (nal_unit_type == NAL_TYPE_IDR) {
         if (slice_type == 2 || slice_type == 7) {
-          event.type = TS_INDEXER_EVENT_TYPE_AVC_I_SLICE;
+          //event.type = TS_INDEXER_EVENT_TYPE_AVC_I_SLICE;
+          indexer->pusi[indexer->pusi_cur_idx].flags |= DVR_INDEX_IFRAME;
         } else if (slice_type == 4 || slice_type == 9) {
-          event.type = TS_INDEXER_EVENT_TYPE_AVC_SI_SLICE;
+          //event.type = TS_INDEXER_EVENT_TYPE_AVC_SI_SLICE;
         } else {
-          ERR("0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x\n",
+          DVR_ERROR("0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x\n",
                 nalu[0], nalu[1], nalu[2], nalu[3],
                 nalu[4], nalu[5], nalu[6], nalu[7]);
-          ERR("%s line%d invalid slice_type: %d, offset: %lx\n", __func__, __LINE__, slice_type, event.offset);
+          DVR_ERROR("%s line%d invalid slice_type: %d, offset: %zx, first_mb: %d\n",
+                __func__,
+                __LINE__,
+                slice_type,
+                stream->offset,
+                u2_first_mb_in_slice);
           nalu += nalu_len;
           continue;
         }
       } else if (nal_unit_type == NAL_TYPE_NON_IDR) {
-          //ERR("0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x\n",
+          //DVR_ERROR("0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x\n",
           //      nalu[0], nalu[1], nalu[2], nalu[3],
           //      nalu[4], nalu[5], nalu[6], nalu[7]);
         if (slice_type == 0 || slice_type == 5) {
-            event.type = TS_INDEXER_EVENT_TYPE_AVC_P_SLICE;
+            //event.type = TS_INDEXER_EVENT_TYPE_AVC_P_SLICE;
         } else if (slice_type == 1 || slice_type == 6) {
-            event.type = TS_INDEXER_EVENT_TYPE_AVC_B_SLICE;
+            //event.type = TS_INDEXER_EVENT_TYPE_AVC_B_SLICE;
         } else if (slice_type == 2 || slice_type == 7) {
-            event.type = TS_INDEXER_EVENT_TYPE_AVC_I_SLICE;
+            //event.type = TS_INDEXER_EVENT_TYPE_AVC_I_SLICE;
+            indexer->pusi[indexer->pusi_cur_idx].flags |= DVR_INDEX_IFRAME;
         } else if (slice_type == 3 || slice_type == 8) {
-            event.type = TS_INDEXER_EVENT_TYPE_AVC_SP_SLICE;
+            //event.type = TS_INDEXER_EVENT_TYPE_AVC_SP_SLICE;
         } else if (slice_type == 4 || slice_type == 9) {
-            event.type = TS_INDEXER_EVENT_TYPE_AVC_SI_SLICE;
+            //event.type = TS_INDEXER_EVENT_TYPE_AVC_SI_SLICE;
         } else {
-            ERR("%s line%d invalid slice_type: %d\n", __func__, __LINE__, slice_type);
+            DVR_ERROR("%s line%d invalid slice_type: %d\n", __func__, __LINE__, slice_type);
             nalu += nalu_len;
             continue;
         }
       } else {
         nalu += nalu_len;
         continue;
-      }
-
-      if (indexer->callback) {
-        indexer->callback(indexer, &event);
       }
     }
 
@@ -416,14 +383,9 @@ static void find_h264(uint8_t *data, size_t len, TS_Indexer_t *indexer, TSParser
 
 static void find_h265(uint8_t *data, int len, TS_Indexer_t *indexer, TSParser *stream)
 {
-  TS_Indexer_Event_t event;
   uint8_t *nalu = data;
   size_t pes_data_len = len;
   size_t nalu_len;
-
-  memset(&event, 0, sizeof(event));
-  event.pid = stream->pid;
-  event.offset = stream->offset;
 
   while (nalu != NULL) {
     int left = pes_data_len - (nalu - data);
@@ -433,56 +395,56 @@ static void find_h265(uint8_t *data, int len, TS_Indexer_t *indexer, TSParser *s
       break;
     }
 
-    nalu = get_nalu(nalu, left, &nalu_len, 1);
+    nalu = get_nalu(nalu, left, &nalu_len);
     if (nalu == NULL)
       break;
 
     if (nalu[0] == 0x00 && nalu[1] == 0x00 && nalu[2] == 0x01) {
       int nalu_type = (nalu[3] & 0x7E) >> 1;
-      INF("0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x, nalu_type: %d, offset: %#lx\n",
-          nalu[3], nalu[4], nalu[5], nalu[6], nalu[7], nalu[8], nalu_type, event.offset);
+      DVR_INFO("0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x, nalu_type: %d, offset: %#zx\n",
+          nalu[3], nalu[4], nalu[5], nalu[6], nalu[7], nalu[8], nalu_type, stream->offset);
       switch (nalu_type) {
         case HEVC_NALU_BLA_W_LP:
-            event.type = TS_INDEXER_EVENT_TYPE_HEVC_BLA_W_LP;
+            //event.type = TS_INDEXER_EVENT_TYPE_HEVC_BLA_W_LP;
             break;
 
         case HEVC_NALU_BLA_W_RADL:
-            event.type = TS_INDEXER_EVENT_TYPE_HEVC_BLA_W_RADL;
+            //event.type = TS_INDEXER_EVENT_TYPE_HEVC_BLA_W_RADL;
             break;
 
         case HEVC_NALU_BLA_N_LP:
-            event.type = TS_INDEXER_EVENT_TYPE_HEVC_BLA_N_LP;
+            //event.type = TS_INDEXER_EVENT_TYPE_HEVC_BLA_N_LP;
             break;
 
         case HEVC_NALU_IDR_W_RADL:
-            event.type = TS_INDEXER_EVENT_TYPE_HEVC_IDR_W_RADL;
-            //INF("HEVC I-frame found\n");
+            //event.type = TS_INDEXER_EVENT_TYPE_HEVC_IDR_W_RADL;
+            indexer->pusi[indexer->pusi_cur_idx].flags |= DVR_INDEX_IFRAME;
+            DVR_INFO("HEVC I-frame found\n");
             break;
 
         case HEVC_NALU_IDR_N_LP:
-            event.type = TS_INDEXER_EVENT_TYPE_HEVC_IDR_N_LP;
+            //event.type = TS_INDEXER_EVENT_TYPE_HEVC_IDR_N_LP;
+            indexer->pusi[indexer->pusi_cur_idx].flags |= DVR_INDEX_IFRAME;
+            DVR_INFO("HEVC IDR_N_LP frame found\n");
             break;
 
         case HEVC_NALU_TRAIL_CRA:
-            event.type = TS_INDEXER_EVENT_TYPE_HEVC_TRAIL_CRA;
+            //event.type = TS_INDEXER_EVENT_TYPE_HEVC_TRAIL_CRA;
+            indexer->pusi[indexer->pusi_cur_idx].flags |= DVR_INDEX_IFRAME;
+            DVR_INFO("HEVC CRA frame found\n");
             break;
 
         case HEVC_NALU_SPS:
-            event.type = TS_INDEXER_EVENT_TYPE_HEVC_SPS;
+            //event.type = TS_INDEXER_EVENT_TYPE_HEVC_SPS;
             break;
 
         case HEVC_NALU_AUD:
-            event.type = TS_INDEXER_EVENT_TYPE_HEVC_AUD;
+            //event.type = TS_INDEXER_EVENT_TYPE_HEVC_AUD;
             break;
 
         default:
             nalu += nalu_len;
             continue;
-      }
-
-      event.pts = stream->PES.pts;
-      if (indexer->callback) {
-        indexer->callback(indexer, &event);
       }
     }
 
@@ -499,22 +461,17 @@ pes_packet(TS_Indexer_t *ts_indexer, uint8_t *data, int len, TSParser *stream)
   uint8_t *p = data;
   TS_Indexer_t *pi = ts_indexer;
   int left = len;
-  TS_Indexer_Event_t event;
 
-  memset(&event, 0, sizeof(event));
-  event.pid = stream->pid;
-  event.offset = stream->offset;
-
-  INF("stream: %p, state: %d\n", stream, stream->PES.state);
+  //DVR_INFO("stream: %p, state: %d\n", stream, stream->PES.state);
   if (stream->PES.state <= TS_INDEXER_STATE_INIT) {
-    INF("%s, invalid state\n", __func__);
+    //DVR_INFO("%s, invalid state\n", __func__);
     stream->PES.len = 0;
     return;
   }
 
   /* needs splice two pieces of data together if have cache data */
   if (stream->PES.len > 0) {
-    INF("%s have cache data %d bytes\n", __func__, stream->PES.len);
+    //DVR_INFO("%s have cache data %d bytes\n", __func__, stream->PES.len);
     memcpy(&stream->PES.data[stream->PES.len], data, len);
     p = &stream->PES.data[0];
     left = stream->PES.len + len;
@@ -528,7 +485,7 @@ pes_packet(TS_Indexer_t *ts_indexer, uint8_t *data, int len, TSParser *stream)
         memcpy(&stream->PES.data[0], p, left);
         stream->PES.len = left;
       }
-      INF("not enough ts payload len: %#x\n", left);
+      DVR_INFO("not enough ts payload len: %#x\n", left);
       return;
     }
 
@@ -536,7 +493,7 @@ pes_packet(TS_Indexer_t *ts_indexer, uint8_t *data, int len, TSParser *stream)
     if ((p[0] != 0) || (p[1] != 0) || (p[2] != 1)) {
       stream->PES.len = 0;
       stream->PES.state = TS_INDEXER_STATE_INIT;
-      INF("%s, not the expected start code!\n", __func__);
+      DVR_INFO("%s, not the expected start code!\n", __func__);
       return;
     }
 
@@ -551,7 +508,7 @@ pes_packet(TS_Indexer_t *ts_indexer, uint8_t *data, int len, TSParser *stream)
         memcpy(&stream->PES.data[0], p, left);
         stream->PES.len = left;
       }
-      INF("not enough optional pes header len: %#x\n", left);
+      DVR_INFO("not enough optional pes header len: %#x\n", left);
       return;
     }
 
@@ -560,21 +517,19 @@ pes_packet(TS_Indexer_t *ts_indexer, uint8_t *data, int len, TSParser *stream)
       // parser pts
       p += 3;
       left -= 3;
-      event.pts = stream->PES.pts = (((uint64_t)(p[0] & 0x0E) << 29) |
+      stream->PES.pts = (((uint64_t)(p[0] & 0x0E) << 29) |
                                     ((uint64_t)p[1] << 22) |
                                     ((uint64_t)(p[2] & 0xFE) << 14) |
                                     ((uint64_t)p[3] << 7) |
                                     (((uint64_t)p[4] & 0xFE) >> 1));
-      INF("pts: %lx, pos:%lx\n", event.pts, event.offset);
-
       if (stream == &pi->video_parser) {
-        event.type = TS_INDEXER_EVENT_TYPE_VIDEO_PTS;
+        //event.type = TS_INDEXER_EVENT_TYPE_VIDEO_PTS;
+        pi->pusi[pi->pusi_cur_idx].flags |= DVR_INDEX_PTS;
       } else {
-        event.type = TS_INDEXER_EVENT_TYPE_AUDIO_PTS;
+        //event.type = TS_INDEXER_EVENT_TYPE_AUDIO_PTS;
       }
-      if (pi->callback) {
-        pi->callback(pi, &event);
-      }
+      pi->pusi[pi->pusi_cur_idx].pts = stream->PES.pts;
+      DVR_INFO("pts = %" PRIu64 " in dvr\n", stream->PES.pts);
     }
     if (stream->format != -1) {
       stream->PES.state = TS_INDEXER_STATE_PES_PTS;
@@ -593,7 +548,7 @@ pes_packet(TS_Indexer_t *ts_indexer, uint8_t *data, int len, TSParser *stream)
     return;
   }
 
-  INF("stream->format: %d, left: %d\n", stream->format, left);
+  //DVR_INFO("stream->format: %d, left: %d\n", stream->format, left);
   switch (stream->format) {
     case TS_INDEXER_VIDEO_FORMAT_MPEG2:
       find_mpeg(p, left, pi, &pi->video_parser);
@@ -616,7 +571,7 @@ pes_packet(TS_Indexer_t *ts_indexer, uint8_t *data, int len, TSParser *stream)
 
 /*Parse the TS packet.*/
 static void
-ts_packet(TS_Indexer_t *ts_indexer, uint8_t *data)
+ts_packet(TS_Indexer_t *ts_indexer, uint8_t *data, size_t rp)
 {
   uint16_t pid;
   uint8_t afc;
@@ -624,7 +579,6 @@ ts_packet(TS_Indexer_t *ts_indexer, uint8_t *data)
   TS_Indexer_t *pi = ts_indexer;
   int len;
   int is_start;
-  TS_Indexer_Event_t event;
 
   is_start = p[1] & 0x40;
   pid = ((p[1] & 0x1f) << 8) | p[2];
@@ -637,21 +591,45 @@ ts_packet(TS_Indexer_t *ts_indexer, uint8_t *data)
   }
 
   if (is_start) {
-    memset(&event, 0, sizeof(event));
-    event.pid = pid;
-    event.offset = pi->offset;
-    event.type = TS_INDEXER_EVENT_TYPE_START_INDICATOR;
-    if (pi->callback) {
-      pi->callback(pi, &event);
-    }
-
+    //event.type = TS_INDEXER_EVENT_TYPE_START_INDICATOR;
     if (pid == pi->video_parser.pid) {
       pi->video_parser.offset = pi->offset;
+      pi->video_parser.PES.len = 0;
       pi->video_parser.PES.state = TS_INDEXER_STATE_TS_START;
     }
     else if (pid == pi->audio_parser.pid) {
       pi->audio_parser.offset = pi->offset;
+      pi->audio_parser.PES.len = 0;
       pi->audio_parser.PES.state = TS_INDEXER_STATE_TS_START;
+    }
+
+    if (pid == pi->video_parser.pid ||
+        (pi->video_parser.pid == 0x1fff && pid == pi->audio_parser.pid)) {
+      if (pi->pusi_cur_idx >= pi->pusi_max_cnt - 1) {
+        DVR_ERROR("error! pusi_cur_idx: %d, pusi_max_cnt: %d",
+                pi->pusi_cur_idx,
+                pi->pusi_max_cnt);
+        return;
+      }
+      pi->pusi_cur_idx++;
+
+      if (pi->pusi_cur_idx >= 1) {
+        if (rp > 0) {
+          pi->pusi[pi->pusi_cur_idx - 1].end = rp - 1;
+        } else {
+          pi->pusi[pi->pusi_cur_idx - 1].end = ts_indexer->ringbuffer->len - 1;
+        }
+        pi->pusi[pi->pusi_cur_idx - 1].state = TS_INDEXER_PUSI_DONE;
+      }
+
+      pi->pusi[pi->pusi_cur_idx].flags = DVR_INDEX_PUSI;
+      DVR_INFO("pusi[%d] found, pos: %#zx\n", pi->pusi_cur_idx, rp);
+
+      // Ringbuffer's read offset is the position of latest PUSI
+      // Don't care audio
+      pi->ringbuffer->r_offset = rp;
+      pi->pusi[pi->pusi_cur_idx].start = rp;
+      pi->pusi[pi->pusi_cur_idx].state = TS_INDEXER_PUSI_PARSING;
     }
   }
 
@@ -663,13 +641,7 @@ ts_packet(TS_Indexer_t *ts_indexer, uint8_t *data)
   if (afc & 2) {
     int adp_field_len = p[0];
     if (p[1] & 0x80) {
-      memset(&event, 0, sizeof(event));
-      event.pid = pid;
-      event.offset = pi->offset;
-      event.type = TS_INDEXER_EVENT_TYPE_DISCONTINUITY_INDICATOR;
-      if (pi->callback) {
-        pi->callback(pi, &event);
-      }
+      //event.type = TS_INDEXER_EVENT_TYPE_DISCONTINUITY_INDICATOR;
     }
     p++;
     len--;
@@ -678,7 +650,7 @@ ts_packet(TS_Indexer_t *ts_indexer, uint8_t *data)
     len -= adp_field_len;
 
     if (len < 0) {
-      ERR("illegal adaption field length!");
+      DVR_ERROR("illegal adaption field length!");
       return;
     }
   }
@@ -690,41 +662,124 @@ ts_packet(TS_Indexer_t *ts_indexer, uint8_t *data)
   }
 }
 
-/**
- * Parse the TS stream and generate the index data.
- * \param ts_indexer The TS indexer.
- * \param data The TS data.
- * \param len The length of the TS data in bytes.
- * \return The left TS data length of bytes.
- */
+// Return left data length
 int
-ts_indexer_parse (TS_Indexer_t *ts_indexer, uint8_t *data, int len)
+ringbuf_parse(
+    TS_Indexer_t *ts_indexer,
+    uint8_t *data,
+    size_t *rp,
+    size_t wp,
+    size_t size)
 {
   uint8_t *p = data;
-  int left = len;
+  size_t left = size;
 
-  if (ts_indexer == NULL || data == NULL  || len <= 0)
-    return -1;
-
-  while (left > 0) {
-    // find the sync byte
+  DVR_INFO("ts parse %#zx ~ %#zx, size: %#zx\n", *rp , wp, size);
+  while (left) {
+    // Find the sync byte
     if (*p == 0x47) {
       if (left < TS_PKT_SIZE) {
-        INF("%s data length may not be 188-byte aligned\n", __func__);
+        DVR_ERROR("%s data length may not be 188-byte aligned. rp: %#zx, wp: %#zx\n",
+               __func__, *rp, wp);
         return left;
       }
-
-      // parse one ts packet
-      ts_packet(ts_indexer, p);
-      p += TS_PKT_SIZE;
-      left -= TS_PKT_SIZE;
-      ts_indexer->offset += TS_PKT_SIZE;
     } else {
       p++;
       left--;
+      *rp = (*rp + 1) % ts_indexer->ringbuffer->len;
       ts_indexer->offset++;
     }
+
+    // Parse one ts packe, sizet
+    ts_packet(ts_indexer, p, *rp);
+    p += TS_PKT_SIZE;
+    left -= TS_PKT_SIZE;
+    *rp = (*rp + TS_PKT_SIZE) % ts_indexer->ringbuffer->len;
+    ts_indexer->offset += TS_PKT_SIZE;
   }
+
+  return left;
+}
+
+/**
+ * Parse the TS stream and generate the index data.
+ * \param ts_indexer The TS indexer.
+ * \return The left TS data length of bytes.
+ */
+int
+ts_indexer_parse (
+    TS_Indexer_t *ts_indexer,
+    TS_Indexer_RingBuffer_t *ringbuf,
+    TS_Indexer_Pusi_t *pusi,
+    int pusi_max_cnt)
+{
+  uint8_t *p;
+  size_t left = 0;
+  size_t rp, wp, end;
+
+  if (ts_indexer == NULL
+        || ringbuf == NULL
+        || pusi == NULL
+        || pusi_max_cnt < 1) {
+    DVR_ERROR("%s invalid param\n", __func__);
+    return -1;
+  }
+
+  //memcpy(&ts_indexer->ringbuffer, ringbuf, sizeof(TS_Indexer_RingBuffer_t));
+
+  rp = ringbuf->r_offset;
+  wp = ringbuf->w_offset;
+  end = ringbuf->len - 1;
+  left = ringbuf->size;
+  ts_indexer->ringbuffer = ringbuf;
+
+  ts_indexer->pusi = pusi;
+  ts_indexer->pusi_max_cnt = pusi_max_cnt;
+  ts_indexer->pusi_cur_idx = -1;
+
+  DVR_INFO("%s parse: %#zx ~ %#zx, end: %#zx, size: %#zx\n",
+      __func__, rp, wp, end, left);
+  if (left <= 0) {
+    DVR_ERROR("%s data size is zero\n", __func__);
+    return 0;
+  }
+
+  while (left) {
+    p = &ringbuf->buffer[rp];
+    // Find the sync byte
+    if (*p == 0x47) {
+      if (left < TS_PKT_SIZE) {
+        DVR_ERROR("%s data length may not be 188-byte aligned. rp: %#zx, wp: %#zx\n",
+               __func__, rp, wp);
+        break;
+      }
+    } else {
+      left--;
+      rp = (rp + 1) % ringbuf->len;
+      ts_indexer->offset++;
+    }
+
+    // Parse one ts packe, sizet
+    ts_packet(ts_indexer, p, rp);
+    left -= TS_PKT_SIZE;
+    rp = (rp + TS_PKT_SIZE) % ringbuf->len;
+    ts_indexer->offset += TS_PKT_SIZE;
+  }
+
+  ringbuf->size = left;
+#if 0
+  int j;
+  for (j = 0; j <= ts_indexer->pusi_cur_idx; j++) {
+    if (pusi[j].flags & 0x02) {
+      DVR_INFO("ts indexer pusi[%d] %#x ~ %#x, flags = %d, \n",
+            j, pusi[j].start, pusi[j].end, pusi[j].flags);
+    }
+  }
+#endif
+  DVR_INFO("%s pusi count: %d. rp: %#zx, wp: %#zx, size: %#zx\n",
+      __func__,
+      ts_indexer->pusi_cur_idx,
+      rp, wp, left);
 
   return left;
 }
