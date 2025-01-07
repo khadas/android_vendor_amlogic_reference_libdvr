@@ -220,7 +220,7 @@ int dvb_get_demux_source(int dmx_idx, DVB_DemuxSource_t *src)
     int fd = open(node, O_RDONLY);
     if (fd == -1)
     {
-        int source;
+        int source = -1;
         int fd2 = open(node2, O_RDONLY);
         if (fd2 != -1)
         {

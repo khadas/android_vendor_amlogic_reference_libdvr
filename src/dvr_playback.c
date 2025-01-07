@@ -718,6 +718,7 @@ retry:
   }
   pthread_mutex_unlock(&player->segment_lock);
   int total = _dvr_get_end_time( handle);
+  DVR_RETURN_IF_FALSE(total >= 0);
   pthread_mutex_lock(&player->segment_lock);
   if (IS_FB(player->speed)) {
       //seek end pos -FB_DEFAULT_LEFT_TIME
@@ -3036,7 +3037,8 @@ int dvr_playback_seek(DVR_PlaybackHandle_t handle, uint64_t segment_id, uint32_t
     return DVR_FAILURE;
   }
 
-  DVR_PB_INFO("lock segment_id %llu cur id %llu time_offset %u cur end: %d player->state:%d", segment_id,player->cur_segment_id, (uint32_t)time_offset, _dvr_get_end_time(handle), player->state);
+  const int end_time = _dvr_get_end_time(handle);
+  DVR_PB_INFO("lock segment_id %llu cur id %llu time_offset %u cur end: %d player->state:%d", segment_id,player->cur_segment_id, (uint32_t)time_offset, end_time, player->state);
   dvr_mutex_lock(&player->lock);
 
   DVR_Bool_t replay = _dvr_check_playinfo_changed(handle, player->cur_segment_id, segment_id);
@@ -3049,10 +3051,10 @@ int dvr_playback_seek(DVR_PlaybackHandle_t handle, uint64_t segment_id, uint32_t
     dvr_mutex_unlock(&player->lock);
     return DVR_FAILURE;
   }
-  if (time_offset >_dvr_get_end_time(handle) &&_dvr_has_next_segmentId(handle, segment_id) == DVR_FAILURE) {
+  if (time_offset > end_time && _dvr_has_next_segmentId(handle, segment_id) == DVR_FAILURE) {
     if (segment_ongoing(player->segment_handle) == DVR_SUCCESS) {
       DVR_PB_INFO("is ongoing segment when seek end, need return success");
-      time_offset = _dvr_get_end_time(handle);
+      time_offset = (end_time < 0) ? 0 : (uint32_t)end_time;
     } else {
       DVR_PB_ERROR("is not ongoing segment when seek end, return failure");
       dvr_mutex_unlock(&player->lock);
@@ -3253,7 +3255,7 @@ static int _dvr_get_cur_time(DVR_PlaybackHandle_t handle) {
   int64_t cache = 0;//default es buf cache 500ms
   pthread_mutex_lock(&player->segment_lock);
   loff_t pos = segment_tell_position(player->segment_handle) -player->ts_cache_len;
-  uint64_t cur = 0;
+  loff_t cur = 0;
   if (player->ts_cache_len > 0 && pos < 0) {
     //this case is open new segment end,but cache data is last segment.
     //we need used last segment len to send play time.
@@ -3261,14 +3263,18 @@ static int _dvr_get_cur_time(DVR_PlaybackHandle_t handle) {
   } else {
     cur = segment_tell_position_time(player->segment_handle, pos);
   }
-  AmTsPlayer_getDelayTime(player->handle, &cache);
   pthread_mutex_unlock(&player->segment_lock);
+  if (cur == DVR_FAILURE) {
+    DVR_PB_WARN("\'cur\' is invalid. Returns 0 instead");
+    return 0;
+  }
+  AmTsPlayer_getDelayTime(player->handle, &cache);
   DVR_PB_INFO("get cur time [%lld] cache:%lld cur id [%lld]last id [%lld] pb cache len [%d] [%lld]", cur, cache, player->cur_segment_id,player->last_send_time_id,  player->ts_cache_len, pos);
   if (player->state == DVR_PLAYBACK_STATE_STOP) {
     cache = 0;
   }
-  int cur_time = (int)(cur > cache ? cur - cache : 0);
-  return cur_time;
+  const loff_t cur_time = (cur > cache ? cur - cache : 0);
+  return (cur_time <= INT_MAX) ? (int)cur_time : 0;
 }
 
 // Get current playback time position of the ongoing segment.
@@ -3282,7 +3288,7 @@ static int _dvr_get_play_cur_time(DVR_PlaybackHandle_t handle, uint64_t *id) {
 
   pthread_mutex_lock(&player->segment_lock);
   const loff_t pos = segment_tell_position(player->segment_handle);
-  const uint64_t cur = segment_tell_position_time(player->segment_handle, pos);
+  const loff_t cur = segment_tell_position_time(player->segment_handle, pos);
   pthread_mutex_unlock(&player->segment_lock);
 
   int cache = 0;
@@ -3292,19 +3298,18 @@ static int _dvr_get_play_cur_time(DVR_PlaybackHandle_t handle, uint64_t *id) {
     cache = 0;
   }
 
-  int cur_time = (int)(cur - cache);
+  loff_t cur_time = cur - cache;
   *id = player->cur_segment_id;
-
   if (*id == 0 && cur_time<0) {
     cur_time = 0;
   }
 
   DVR_PB_INFO("***get playback slider position within segment. segment_id [%lld],"
-      " segment_slider_pos[%7d ms] = segment_read_pos[%7lld ms] - tsplayer_cache_len[%5ld ms],"
+      " segment_slider_pos[%7lld ms] = segment_read_pos[%7lld ms] - tsplayer_cache_len[%5ld ms],"
       " last id [%lld] pos [%lld]",
       player->cur_segment_id,cur_time,cur,cache,player->last_send_time_id,pos);
 
-  return cur_time;
+  return (cur_time <= INT_MAX) ? (int)cur_time : 0;
 }
 
 //get current segment current pcr time of read pos
