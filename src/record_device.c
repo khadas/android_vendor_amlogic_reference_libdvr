@@ -46,8 +46,10 @@ typedef struct {
   uint32_t                      dmx_dev_id;                            /**< Record source*/
   size_t                        dvr_buf;
   size_t                        output_handle;                         /**< Secure demux output*/
-  pthread_mutex_t               lock;                                  /**< Record device lock*/
   int                           evtfd;                                 /**< eventfd for poll's exit*/
+  pthread_mutex_t               lock; /**< Used to protect data of this structure being
+                                        simultaneously read/written by multiple threads, ensuring
+                                        that only one thread can read/write data at a time.*/
 } Record_DeviceContext_t;
 
 /*  each sid need one mutex */
@@ -120,7 +122,8 @@ static int unload_secdmx_api(void)
   return ret;
 }
 
-int add_dvr_pids(Record_DeviceContext_t *p_ctx)
+// This function needs to be protected by Record_DeviceContext_t.lock which is locked from outside
+static int add_dvr_pids(Record_DeviceContext_t *p_ctx)
 {
   int i;
   int result = DVR_SUCCESS;
@@ -143,7 +146,8 @@ int add_dvr_pids(Record_DeviceContext_t *p_ctx)
   return DVR_SUCCESS;
 }
 
-int get_sid(Record_DeviceContext_t *p_ctx)
+// This function needs to be protected by Record_DeviceContext_t.lock which is locked from outside
+static int get_sid(Record_DeviceContext_t *p_ctx)
 {
   if (dvr_ts_clone_enable()) {
     return p_ctx->dmx_dev_id;
@@ -160,21 +164,26 @@ int record_device_open(Record_DeviceHandle_t *p_handle, Record_DeviceOpenParams_
   int ret;
   char buf[64];
   char cmd[32];
-  Record_DeviceContext_t *p_ctx;
+  Record_DeviceContext_t *p_ctx = NULL;
 
   DVR_RETURN_IF_FALSE(p_handle);
   DVR_RETURN_IF_FALSE(params);
   DVR_RETURN_IF_FALSE(params->dmx_dev_id < MAX_DEMUX_DEVICE_COUNT);
 
   for (dev_no = 0; dev_no <  MAX_RECORD_DEVICE_COUNT; dev_no++) {
-    if (record_ctx[dev_no].state == RECORD_DEVICE_STATE_CLOSED)
-      break;
+    if (pthread_mutex_trylock(&record_ctx[dev_no].lock) == 0) {
+      if (record_ctx[dev_no].state == RECORD_DEVICE_STATE_CLOSED) {
+        pthread_mutex_unlock(&record_ctx[dev_no].lock);
+        break;
+      }
+      pthread_mutex_unlock(&record_ctx[dev_no].lock);
+    }
   }
   DVR_RETURN_IF_FALSE(dev_no < MAX_RECORD_DEVICE_COUNT);
-  DVR_RETURN_IF_FALSE(record_ctx[dev_no].state == RECORD_DEVICE_STATE_CLOSED);
   p_ctx = &record_ctx[dev_no];
-
   pthread_mutex_lock(&p_ctx->lock);
+  DVR_RETURN_IF_FALSE_WITH_UNLOCK(p_ctx->state == RECORD_DEVICE_STATE_CLOSED, &p_ctx->lock);
+
   for (i = 0; i < DVR_MAX_RECORD_PIDS_COUNT; i++) {
     p_ctx->streams[i].is_start = DVR_FALSE;
     p_ctx->streams[i].pid = DVR_INVALID_PID;
@@ -456,8 +465,8 @@ int record_device_start(Record_DeviceHandle_t handle)
   pthread_mutex_lock(&p_ctx->lock);
   if (p_ctx->state != RECORD_DEVICE_STATE_OPENED &&
       p_ctx->state != RECORD_DEVICE_STATE_STOPPED) {
-    pthread_mutex_unlock(&p_ctx->lock);
     DVR_ERROR("%s, %d, wrong state:%d", __func__, __LINE__,p_ctx->state);
+    pthread_mutex_unlock(&p_ctx->lock);
     return DVR_FAILURE;
   }
 
@@ -562,13 +571,13 @@ int record_device_read(Record_DeviceHandle_t handle, void *buf, size_t len, int 
 
   p_ctx = (Record_DeviceContext_t *)handle;
   DVR_RETURN_IF_FALSE(p_ctx);
-  DVR_RETURN_IF_FALSE(p_ctx->fd != -1);
   DVR_RETURN_IF_FALSE(buf);
   DVR_RETURN_IF_FALSE(len);
 
   memset(fds, 0, sizeof(fds));
 
   pthread_mutex_lock(&p_ctx->lock);
+  DVR_RETURN_IF_FALSE_WITH_UNLOCK(p_ctx->fd != -1, &p_ctx->lock);
   fds[0].fd = p_ctx->fd;
   fds[1].fd = p_ctx->evtfd;
   pthread_mutex_unlock(&p_ctx->lock);
@@ -577,7 +586,7 @@ int record_device_read(Record_DeviceHandle_t handle, void *buf, size_t len, int 
   ret = poll(fds, 2, timeout);
   if (ret < 0) {
     DVR_INFO("%s, %d failed: %s fd %d event fd %d", __func__, __LINE__,
-        strerror(errno), p_ctx->fd, p_ctx->evtfd);
+        strerror(errno), fds[0].fd, fds[1].fd);
     return DVR_FAILURE;
   }
 
@@ -610,11 +619,11 @@ ssize_t record_device_read_ext(Record_DeviceHandle_t handle, size_t *buf, size_t
   DVR_RETURN_IF_FALSE(p_ctx);
   DVR_RETURN_IF_FALSE(buf);
   DVR_RETURN_IF_FALSE(len);
-  DVR_RETURN_IF_FALSE(p_ctx->dvr_buf);
-  DVR_RETURN_IF_FALSE(p_ctx->output_handle);
 
-  sid = get_sid(p_ctx);
   pthread_mutex_lock(&p_ctx->lock);
+  DVR_RETURN_IF_FALSE_WITH_UNLOCK(p_ctx->dvr_buf, &p_ctx->lock);
+  DVR_RETURN_IF_FALSE_WITH_UNLOCK(p_ctx->output_handle, &p_ctx->lock);
+  sid = get_sid(p_ctx);
 
   /* wp_offset is hw write pointer shared by multiple recordings under one sid,
    * must use mutex for thread safe

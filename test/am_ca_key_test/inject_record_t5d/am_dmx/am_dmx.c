@@ -22,6 +22,7 @@
 #include <am_mem.h>
 #include "am_dmx_internal.h"
 #include "../am_adp_internal.h"
+#include <stdlib.h>
 #include <string.h>
 #include <assert.h>
 #include <unistd.h>

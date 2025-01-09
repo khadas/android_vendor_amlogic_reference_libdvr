@@ -18,6 +18,7 @@
 
 #define AM_DEBUG_LEVEL 5
 
+#include <stdlib.h>
 #include <am_debug.h>
 #include <am_mem.h>
 #include <am_misc.h>

@@ -20,6 +20,7 @@
 #endif
 #define AM_DEBUG_LEVEL 5
 
+#include <stdlib.h>
 #include <unistd.h>
 //#include <sys/types.h>
 #ifdef SUPPORT_CAS
