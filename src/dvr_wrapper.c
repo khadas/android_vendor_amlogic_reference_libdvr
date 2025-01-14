@@ -325,6 +325,22 @@ static int get_timespec_timeout(int timeout, struct timespec *ts)
   return 0;
 }
 
+static DVR_Bool_t is_list_empty(struct list_head *list, pthread_mutex_t *list_lock)
+{
+  DVR_Bool_t ret = DVR_FALSE;
+  pthread_mutex_lock(list_lock);
+  ret = list_empty(list);
+  pthread_mutex_unlock(list_lock);
+  return ret;
+}
+
+static inline DVR_Bool_t have_pending_events()
+{
+  const DVR_Bool_t cond1 = is_list_empty(&record_evt_list, &record_evt_list_lock);
+  const DVR_Bool_t cond2 = is_list_empty(&playback_evt_list, &playback_evt_list_lock);
+  return !(cond1 && cond2);
+}
+
 static DVR_WrapperEventCtx_t *ctx_getEvent(struct list_head *list, pthread_mutex_t *list_lock)
 {
   DVR_WrapperEventCtx_t *p_evt;
@@ -556,8 +572,7 @@ static inline int wrapper_threadWait(DVR_WrapperThreadCtx_t *thread_ctx)
 {
   struct timespec rt;
   get_timespec_timeout(200, &rt);
-  pthread_cond_timedwait(&thread_ctx->cond, &thread_ctx->lock, &rt);
-  return 0;
+  return pthread_cond_timedwait(&thread_ctx->cond, &thread_ctx->lock, &rt);
 }
 
 static inline void wrapper_threadSignalForType(int type)
@@ -611,7 +626,12 @@ static void *wrapper_task(void *arg)
     evt = (thread_ctx->type == W_REC)? ctx_getRecordEvent() : ctx_getPlaybackEvent();
     if (!evt) {
       pthread_mutex_lock(&thread_ctx->lock);
-      ret = wrapper_threadWait(thread_ctx);
+      while (!have_pending_events()) {
+        ret = wrapper_threadWait(thread_ctx);
+        if (ret == ETIMEDOUT) {
+          break;
+        }
+      }
       pthread_mutex_unlock(&thread_ctx->lock);
     }
 
