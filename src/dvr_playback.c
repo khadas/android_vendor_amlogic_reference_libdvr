@@ -1094,8 +1094,10 @@ static void* _dvr_playback_thread(void *arg)
         // coverity[self_assign]
         list_for_each_entry(_segment, &player->segment_list, head) {
           if (player->cur_segment_id == _segment->segment_id) {
+            pthread_mutex_lock(&player->segment_lock);
             int seg_size = segment_get_cur_segment_size(player->segment_handle);
             int read_ptr = segment_tell_position(player->segment_handle);
+            pthread_mutex_unlock(&player->segment_lock);
             float progress = -1.0f;
             if (seg_size>0) {
                 progress = (float)read_ptr*100/seg_size;
@@ -1494,7 +1496,9 @@ static void* _dvr_playback_thread(void *arg)
       crypto_params.type = DVR_CRYPTO_TYPE_DECRYPT;
       memcpy(crypto_params.location, player->cur_segment.location, strlen(player->cur_segment.location));
       crypto_params.segment_id = player->cur_segment.segment_id;
+      pthread_mutex_lock(&player->segment_lock);
       crypto_params.offset = segment_tell_position(player->segment_handle) - input_buffer.buf_size;
+      pthread_mutex_unlock(&player->segment_lock);
       if ((crypto_params.offset % (player->openParams.block_size)) != 0)
         DVR_PB_INFO("offset is not block_size %d", player->openParams.block_size);
       crypto_params.input_buffer.type = DVR_BUFFER_TYPE_NORMAL;
@@ -1536,11 +1540,8 @@ rewrite:
       //need drop ts data when seek occur.we need read next loop,drop this ts data
       goto_rewrite = DVR_FALSE;
       real_read = 0;
-      pthread_mutex_lock(&player->segment_lock);
       player->ts_cache_len = 0;
       player->drop_ts = DVR_FALSE;
-      pthread_mutex_unlock(&player->segment_lock);
-      DVR_PB_INFO("----drop ts");
       continue;
     }
 
@@ -1673,10 +1674,12 @@ static int _stop_playback_thread(DVR_PlaybackHandle_t handle)
     _dvr_playback_sendSignal(handle);
     pthread_join(player->playback_thread, NULL);
   }
+  pthread_mutex_lock(&player->segment_lock);
   if (player->segment_handle) {
     segment_close(player->segment_handle);
     player->segment_handle = NULL;
   }
+  pthread_mutex_unlock(&player->segment_lock);
   DVR_PB_INFO(":end");
   return 0;
 }
@@ -3052,7 +3055,10 @@ int dvr_playback_seek(DVR_PlaybackHandle_t handle, uint64_t segment_id, uint32_t
     return DVR_FAILURE;
   }
   if (time_offset > end_time && _dvr_has_next_segmentId(handle, segment_id) == DVR_FAILURE) {
-    if (segment_ongoing(player->segment_handle) == DVR_SUCCESS) {
+    pthread_mutex_lock(&player->segment_lock);
+    ret = segment_ongoing(player->segment_handle);
+    pthread_mutex_unlock(&player->segment_lock);
+    if (ret == DVR_SUCCESS) {
       DVR_PB_INFO("is ongoing segment when seek end, need return success");
       time_offset = (end_time < 0) ? 0 : (uint32_t)end_time;
     } else {
@@ -3074,13 +3080,13 @@ int dvr_playback_seek(DVR_PlaybackHandle_t handle, uint64_t segment_id, uint32_t
       time_offset = time_offset -FB_DEFAULT_LEFT_TIME;
     }
   }
+  player->drop_ts = DVR_TRUE;
+  pthread_mutex_lock(&player->segment_lock);
   // Seek can be regarded as a new playback, so keep the start segment_id for it also
   if (player->need_seek_start == DVR_TRUE) {
     player->first_start_time = (uint64_t)time_offset + 1;//set first start time not eq 0
     player->first_start_id = player->cur_segment.segment_id;
   }
-  pthread_mutex_lock(&player->segment_lock);
-  player->drop_ts = DVR_TRUE;
   player->ts_cache_len = 0;
   int offset = segment_seek(player->segment_handle, (uint64_t)time_offset, player->openParams.block_size);
   DVR_PB_ERROR("seek get offset by time offset, offset=%d time_offset %u",offset, time_offset);
@@ -3269,7 +3275,7 @@ static int _dvr_get_cur_time(DVR_PlaybackHandle_t handle) {
     return 0;
   }
   AmTsPlayer_getDelayTime(player->handle, &cache);
-  DVR_PB_INFO("get cur time [%lld] cache:%lld cur id [%lld]last id [%lld] pb cache len [%d] [%lld]", cur, cache, player->cur_segment_id,player->last_send_time_id,  player->ts_cache_len, pos);
+  DVR_PB_INFO("get cur time [%lld] cache:%lld cur id [%lld]last id [%lld] pos [%lld]", cur, cache, player->cur_segment_id,player->last_send_time_id,  pos);
   if (player->state == DVR_PLAYBACK_STATE_STOP) {
     cache = 0;
   }
@@ -3284,9 +3290,9 @@ static int _dvr_get_play_cur_time(DVR_PlaybackHandle_t handle, uint64_t *id) {
   //get cur time of segment
   DVR_Playback_t *player = (DVR_Playback_t *) handle;
   DVR_RETURN_IF_FALSE(player != NULL);
-  DVR_RETURN_IF_FALSE(player->segment_handle != NULL);
 
   pthread_mutex_lock(&player->segment_lock);
+  DVR_RETURN_IF_FALSE_WITH_UNLOCK(player->segment_handle != NULL,&player->segment_lock);
   const loff_t pos = segment_tell_position(player->segment_handle);
   const loff_t cur = segment_tell_position_time(player->segment_handle, pos);
   pthread_mutex_unlock(&player->segment_lock);
@@ -3317,14 +3323,9 @@ static int _dvr_get_end_time(DVR_PlaybackHandle_t handle) {
   //get cur time of segment
   DVR_Playback_t *player = (DVR_Playback_t *) handle;
   DVR_RETURN_IF_FALSE(player != NULL);
-  DVR_RETURN_IF_FALSE(player->segment_handle != NULL);
-
-  if (player == NULL) {
-    DVR_PB_INFO("player is NULL");
-    return DVR_FAILURE;
-  }
 
   pthread_mutex_lock(&player->segment_lock);
+  DVR_RETURN_IF_FALSE_WITH_UNLOCK(player->segment_handle != NULL,&player->segment_lock);
   uint64_t end = segment_tell_total_time(player->segment_handle);
   pthread_mutex_unlock(&player->segment_lock);
   return (int)end;
@@ -3522,8 +3523,8 @@ static int _dvr_playback_calculate_seekpos(DVR_PlaybackHandle_t handle) {
       seek_time = 0;
     }
     //seek segment pos
+    pthread_mutex_lock(&player->segment_lock);
     if (player->segment_handle) {
-      pthread_mutex_lock(&player->segment_lock);
       player->ts_cache_len = 0;
       if (seek_time < FB_MIX_SEEK_TIME && IS_FB(player->speed)) {
         //set seek time to 0;
@@ -3557,11 +3558,11 @@ static int _dvr_playback_calculate_seekpos(DVR_PlaybackHandle_t handle) {
       if (segment_seek(player->segment_handle, seek_time, player->openParams.block_size) == DVR_FAILURE) {
         seek_time = 0;
       }
-      pthread_mutex_unlock(&player->segment_lock);
     } else {
       //
       DVR_PB_INFO("segment not open,can not seek");
     }
+    pthread_mutex_unlock(&player->segment_lock);
     DVR_PB_INFO("calculate seek pos seek_time[%d]ms, speed[%f]id[%lld]cur [%d]",
                   seek_time,
                   player->speed,
