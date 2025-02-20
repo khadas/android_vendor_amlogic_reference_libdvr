@@ -658,7 +658,9 @@ static void *wrapper_task(void *arg)
           }
         }
 
-        wrapper_mutex_unlock(&ctx->wrapper_lock);
+        if (ctx->wrapper_lock.locked) {
+          wrapper_mutex_unlock(&ctx->wrapper_lock);
+        }
       }
 
 processed:
@@ -3000,6 +3002,8 @@ static inline int process_notifyPlayback(DVR_WrapperCtx_t *ctx, DVR_PlaybackEven
       origin_offset/1000/3600,origin_offset/1000%3600/60,origin_offset/1000%60,origin_offset%1000,
       origin_offset,status->state,cur_time,full_time,obsolete_time);
 
+  wrapper_mutex_unlock(&ctx->wrapper_lock);
+
   return ctx->playback.event_fn(evt, status, ctx->playback.event_userdata);
 }
 
@@ -3155,6 +3159,7 @@ int dvr_wrapper_set_ac4_preselection_id(DVR_WrapperPlayback_t playback, int pres
 {
   DVR_WrapperCtx_t *ctx;
   int error;
+  DVR_WRAPPER_INFO("libdvr_api, set_ac4_preselection_id %d", presel_id);
 
   DVR_RETURN_IF_FALSE(playback!=NULL);
 
@@ -3165,7 +3170,6 @@ int dvr_wrapper_set_ac4_preselection_id(DVR_WrapperPlayback_t playback, int pres
 
   WRAPPER_RETURN_IF_FALSE_WITH_UNLOCK(ctx_valid(ctx), &ctx->wrapper_lock);
 
-  DVR_WRAPPER_INFO("libdvr_api, set_ac4_preselection_id %d", presel_id);
   error = dvr_playback_set_ac4_preselection_id(ctx->playback.player, presel_id);
 
   wrapper_mutex_unlock(&ctx->wrapper_lock);
