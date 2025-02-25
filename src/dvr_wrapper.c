@@ -994,6 +994,16 @@ static int wrapper_removePlaybackSegment(DVR_WrapperCtx_t *ctx, DVR_RecordSegmen
             off_set = 10 * 1000;
         error = dvr_playback_seek(ctx->playback.player, next_seg->seg_info.id, off_set);
         DVR_WRAPPER_INFO("timeshift, playback(sn:%ld), seek(seg:%llu 0) from new start (%d)\n", ctx->sn, next_seg->seg_info.id, error);
+
+        /*
+        if (ctx->playback.speed != 100.0f) {
+          error = dvr_playback_resume(ctx->playback.player);
+          DVR_WRAPPER_INFO("timeshift, playback(sn:%ld), resume and notify AUTO_RESUMED event", ctx->sn);
+          if (ctx->playback.event_fn != NULL) {
+            ctx->playback.event_fn(DVR_PLAYBACK_EVENT_AUTO_RESUMED,&(ctx->playback.status),ctx->playback.event_userdata);
+          }
+        }
+        */
       }
 
       error = dvr_playback_remove_segment(ctx->playback.player, seg_info->id);

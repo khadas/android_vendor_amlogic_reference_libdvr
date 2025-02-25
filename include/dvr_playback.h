@@ -191,6 +191,7 @@ typedef enum {
   DVR_PLAYBACK_EVENT_DATARESUME,                     /**< data resume*/
   DVR_PLAYBACK_EVENT_TIMESHIFT_FR_REACHED_BEGIN,
   DVR_PLAYBACK_EVENT_TIMESHIFT_FF_REACHED_END,
+  DVR_PLAYBACK_EVENT_AUTO_RESUMED,
 } DVR_PlaybackEvent_t;
 
 /**\brief DVR playback event notify function*/
