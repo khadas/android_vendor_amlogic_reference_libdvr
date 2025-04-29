@@ -255,6 +255,7 @@ void _dvr_tsplayer_callback(void *user_data, am_tsplayer_event *event)
       }
       play->first_frame = 1;
       play->seek_pause = DVR_FALSE;
+      play->first_firstframe_event_received = DVR_TRUE;
       break;
     case AM_TSPLAYER_EVENT_TYPE_DECODE_FIRST_FRAME_AUDIO:
       DVR_PB_INFO("Received AM_TSPLAYER_EVENT_TYPE_DECODE_FIRST_FRAME_AUDIO");
@@ -1833,6 +1834,10 @@ int dvr_playback_open(DVR_PlaybackHandle_t *p_handle, DVR_PlaybackOpenParams_t *
 
   player->fake_mode = 1;
 
+  player->show_firstframe_nosync = dvr_prop_read_int("vendor.media.mediahal.mediasync.show_firstframe_nosync", 1);
+  DVR_INFO("show_firstframe_nosync = %d",player->show_firstframe_nosync);
+  player->first_firstframe_event_received = DVR_FALSE;
+
   *p_handle = player;
   return DVR_SUCCESS;
 }
@@ -3078,9 +3083,15 @@ int dvr_playback_seek(DVR_PlaybackHandle_t handle, uint64_t segment_id, uint32_t
   }
   player->drop_ts = DVR_TRUE;
   pthread_mutex_lock(&player->segment_lock);
+  const DVR_Bool_t cond1 = (player->show_firstframe_nosync == 0);
+  const DVR_Bool_t cond2 = (player->first_firstframe_event_received == DVR_FALSE);
   // Seek can be regarded as a new playback, so keep the start segment_id for it also
   if (player->need_seek_start == DVR_TRUE) {
     player->first_start_time = (uint64_t)time_offset + 1;//set first start time not eq 0
+    player->first_start_id = player->cur_segment.segment_id;
+  } else if ( cond1 && cond2 ) {
+    DVR_PB_INFO("in case of SWPL208580, still update first_start_time/id");
+    player->first_start_time = (uint64_t)time_offset + 1;
     player->first_start_id = player->cur_segment.segment_id;
   }
   player->ts_cache_len = 0;
@@ -3290,13 +3301,21 @@ static int _dvr_get_play_cur_time(DVR_PlaybackHandle_t handle, uint64_t *id) {
   pthread_mutex_lock(&player->segment_lock);
   DVR_RETURN_IF_FALSE_WITH_UNLOCK(player->segment_handle != NULL,&player->segment_lock);
   const loff_t pos = segment_tell_position(player->segment_handle);
-  const loff_t cur = segment_tell_position_time(player->segment_handle, pos);
+  loff_t cur = segment_tell_position_time(player->segment_handle, pos);
   pthread_mutex_unlock(&player->segment_lock);
 
   int cache = 0;
   get_effective_tsplayer_delay_time(player, &cache);
 
   if (player->state == DVR_PLAYBACK_STATE_STOP) {
+    cache = 0;
+  }
+
+  const DVR_Bool_t cond1 = (player->show_firstframe_nosync == 0);
+  const DVR_Bool_t cond2 = (player->first_firstframe_event_received == DVR_FALSE);
+  if ( cond1 && cond2 ) {
+    DVR_PB_INFO("In case of SWPL208580, keep the progress position unchanged");
+    cur = (loff_t)player->first_start_time;
     cache = 0;
   }
 

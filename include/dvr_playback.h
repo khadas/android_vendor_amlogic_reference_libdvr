@@ -395,6 +395,8 @@ typedef struct
   DVR_Bool_t                 control_speed_enable_last;
 
   int                        fake_mode;
+  int                        show_firstframe_nosync;
+  DVR_Bool_t                 first_firstframe_event_received;
 } DVR_Playback_t;
 /**\endcond*/
 
