@@ -165,6 +165,7 @@ typedef struct {
       uint64_t                        next_segment_id;
 
       DVR_WrapperInfo_t               obsolete;             /**<data obsolete due to the max limit*/
+      time_t                          timeshift_crtime;
     } record;
 
     struct {
@@ -183,6 +184,7 @@ typedef struct {
 
       DVR_WrapperInfo_t               obsolete;
       DVR_Bool_t                      tf_full;
+      time_t                          timeshift_crtime;
     } playback;
   };
 } DVR_WrapperCtx_t;
@@ -858,6 +860,10 @@ static int wrapper_updateRecordSegment(DVR_WrapperCtx_t *ctx, DVR_RecordSegmentI
       if (ctx_valid(ctx_playback)
           && (ctx_playback->sn == sn_timeshift_playback ||
               ctx_playback->sn == sn)) {
+        if (ctx_playback->playback.timeshift_crtime == 0) {
+          ctx_playback->playback.timeshift_crtime = ctx->record.timeshift_crtime;
+          DVR_WRAPPER_INFO("playback.timeshift_crtime: %d",ctx_playback->playback.timeshift_crtime);
+        }
           wrapper_updatePlaybackSegment(ctx_playback, seg_info, update_flags);
       }
       wrapper_mutex_unlock(&ctx_playback->wrapper_lock);
@@ -1153,6 +1159,7 @@ int dvr_wrapper_open_record (DVR_WrapperRecord_t *rec, DVR_WrapperRecordOpenPara
     wrapper_releaseThreadForType(ctx->type);
     return DVR_FAILURE;
   }
+  ctx->record.timeshift_crtime = time(0);
   if (params->is_timeshift)
     sn_timeshift_record = ctx->sn;
 
@@ -1609,6 +1616,7 @@ int dvr_wrapper_open_playback (DVR_WrapperPlayback_t *playback, DVR_WrapperPlayb
   ctx->current_segment_id = 0;
   INIT_LIST_HEAD(&ctx->segments);
   ctx->sn = get_sn();
+  ctx->playback.timeshift_crtime = 0;
 
   wrapper_requestThreadFor(ctx);
 
@@ -3058,19 +3066,11 @@ static int process_generatePlaybackStatus(DVR_WrapperCtx_t *ctx, DVR_WrapperPlay
     *status = ctx->playback.status;
     /*deal with current, lack size and pkts with the current*/
     status->info_cur.time += ctx->playback.seg_status.time_cur;
-    //get last segment id
-    DVR_WrapperRecordSegmentInfo_t *p_seg;
+    status->info_obsolete.time = 0;
 
-    p_seg = list_last_entry(&ctx->segments, DVR_WrapperRecordSegmentInfo_t, head);
-    if (ctx->playback.tf_full == DVR_TRUE && p_seg->info.id == ctx->current_segment_id) {
-      status->disguised_info_obsolete.time = ctx->playback.obsolete.time + ctx->playback.seg_status.time_cur;
-      status->info_obsolete.time = ctx->playback.obsolete.time;
-      DVR_WRAPPER_INFO("warning change start time :id[%lld] [%d]cur[%d]\n", p_seg->info.id, status->info_obsolete.time, status->info_cur.time);
-    }
-    else
-    {
-      status->info_obsolete.time = ctx->playback.obsolete.time;
-      status->disguised_info_obsolete.time = ctx->playback.obsolete.time;
+    p_seg = list_first_entry(&ctx->segments, DVR_WrapperRecordSegmentInfo_t, head);
+    if (ctx->playback.param_open.is_timeshift && p_seg->seg_info.id > 0) {
+      status->info_obsolete.time = (time(0)-ctx->playback.timeshift_crtime)*1000 - ctx->playback.status.info_full.time;
     }
   }
 
