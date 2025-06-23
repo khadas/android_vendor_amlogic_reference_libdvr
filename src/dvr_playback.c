@@ -312,6 +312,9 @@ static int _dvr_convert_stream_fmt(int fmt, DVR_Bool_t is_audio) {
         case DVR_VIDEO_FORMAT_H266:
           format = AV_VIDEO_CODEC_H266;
           break;
+        case DVR_VIDEO_FORMAT_AVS2:
+          format = AV_VIDEO_CODEC_AVS2;
+          break;
     }
   } else {
     //for audio fmt
