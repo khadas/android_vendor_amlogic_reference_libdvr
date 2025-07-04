@@ -17,8 +17,8 @@
 #include "dvr_utils.h"
 #include "dvb_utils.h"
 
-#define MAX_RECORD_DEVICE_COUNT 8
-#define MAX_DEMUX_DEVICE_COUNT 8
+#define MAX_RECORD_DEVICE_COUNT 12
+#define MAX_DEMUX_DEVICE_COUNT 32
 #define MAX_FEND_DEVICE_COUNT 2
 
 /**\brief DVR record device state*/
