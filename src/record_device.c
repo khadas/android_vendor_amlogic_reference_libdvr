@@ -688,7 +688,7 @@ int record_device_read(Record_DeviceHandle_t handle, void *buf, size_t len, int 
 
   if (!(fds[0].revents & POLLIN)) {
     DVR_ERROR("xxxx timeout");
-    return DVR_FAILURE;
+    return 0;
   }
 
   pthread_mutex_lock(&p_ctx->lock);
