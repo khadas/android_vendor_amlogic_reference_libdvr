@@ -56,6 +56,8 @@ typedef struct {
   int                           force_fta;
   int                           ext_mode;
   int                           evtfd2;                                /**< eventfd for poll's exit*/
+
+  size_t                        sects_sess;
 } Record_DeviceContext_t;
 
 static pthread_mutex_t secdmx_lock[MAX_DEMUX_DEVICE_COUNT] = {
@@ -89,7 +91,7 @@ int (*SECTS_CloseSession_Ptr)(size_t ss);
 void* (*SECTS_AllocSecureBuffer_Ptr)(size_t ss, size_t size);
 int (*SECTS_FreeSecureBuffer_Ptr)(size_t ss, void *p);
 
-static size_t sects_sess;
+static int sects_ref_cnt;
 
 static void* load_secdmx_api(int indexer_mode)
 {
@@ -259,17 +261,22 @@ int record_device_open(Record_DeviceHandle_t *p_handle, Record_DeviceOpenParams_
   /*Configure flush size*/
   if (dvr_check_dmx_isNew() == 1 && !p_ctx->force_fta) {
     /* initialize secure demux client */
-    if (p_ctx->indexer_mode && !sects_sess) {
+    if (p_ctx->indexer_mode && !p_ctx->sects_sess) {
       if (SECTS_Init_Ptr != NULL) {
         ret = SECTS_Init_Ptr();
         if (ret != DVR_SUCCESS) {
           DVR_INFO("%s sects init failed:%d", __func__, ret);
+        } else {
+          DVR_INFO("%s sects init ok", __func__);
         }
       }
       if (SECTS_OpenSession_Ptr != NULL) {
-        ret = SECTS_OpenSession_Ptr(&sects_sess);
+        ret = SECTS_OpenSession_Ptr(&p_ctx->sects_sess);
         if (ret != DVR_SUCCESS) {
           DVR_INFO("%s sects open session failed:%d", __func__, ret);
+        } else {
+          sects_ref_cnt++;
+          DVR_INFO("%s sects sess ref:%d", __func__, sects_ref_cnt);
         }
       }
     } else {
@@ -368,9 +375,9 @@ int record_device_close(Record_DeviceHandle_t handle)
     }
 
     if (p_ctx->dvr_buf) {
-      if (p_ctx->indexer_mode && sects_sess && p_ctx->ext_mode == REC_DEV_EXT_TSE) {
+      if (p_ctx->indexer_mode && p_ctx->sects_sess && p_ctx->ext_mode == REC_DEV_EXT_TSE) {
         if (SECTS_FreeSecureBuffer_Ptr != NULL)
-          SECTS_FreeSecureBuffer_Ptr(sects_sess, (void *)p_ctx->dvr_buf);
+          SECTS_FreeSecureBuffer_Ptr(p_ctx->sects_sess, (void *)p_ctx->dvr_buf);
       } else if (SECDMX_FreeDVRBuffer_Ptr != NULL) {
         for (i = 0; i < MAX_RECORD_DEVICE_COUNT; i++) {
           if (&record_ctx[i] != p_ctx &&
@@ -386,21 +393,26 @@ int record_device_close(Record_DeviceHandle_t handle)
       }
     }
 
-    if (p_ctx->indexer_mode && sects_sess) {
+    if (p_ctx->indexer_mode && p_ctx->sects_sess) {
       int ret = 0;
       if (SECTS_CloseSession_Ptr != NULL) {
-        ret = SECTS_CloseSession_Ptr(sects_sess);
+        ret = SECTS_CloseSession_Ptr(p_ctx->sects_sess);
         if (ret != DVR_SUCCESS) {
           DVR_INFO("%s sects close session failed:%d", __func__, ret);
+        } else {
+          sects_ref_cnt--;
+          DVR_INFO("%s sects sess ref:%d", __func__, sects_ref_cnt);
         }
       }
 
-      sects_sess = 0;
+      p_ctx->sects_sess = 0;
 
-      if (SECTS_Deinit_Ptr != NULL) {
+      if (sects_ref_cnt == 0 && SECTS_Deinit_Ptr != NULL) {
         ret = SECTS_Deinit_Ptr();
         if (ret != DVR_SUCCESS) {
           DVR_INFO("%s sects deinit failed:%d", __func__, ret);
+        } else {
+          DVR_INFO("%s sects deinit ok", __func__);
         }
       }
     }
@@ -854,11 +866,11 @@ int record_device_set_secure_buffer(Record_DeviceHandle_t handle, uint8_t **p_se
 
     DVR_INFO("%s dvr_ts_clone_enable is [%d] ", __func__, dvr_ts_clone_enable());
 
-    if (p_ctx->indexer_mode && sects_sess && p_ctx->ext_mode == REC_DEV_EXT_TSE) {
+    if (p_ctx->indexer_mode && p_ctx->sects_sess && p_ctx->ext_mode == REC_DEV_EXT_TSE) {
       if (*p_sec_buf == NULL && len != 0) {
         //EXT_TSE mode, prepare secure mem for CAS, contact CAS for more info.
         if (SECTS_AllocSecureBuffer_Ptr != NULL) {
-          p_ctx->dvr_buf = (size_t)SECTS_AllocSecureBuffer_Ptr(sects_sess, len);
+          p_ctx->dvr_buf = (size_t)SECTS_AllocSecureBuffer_Ptr(p_ctx->sects_sess, len);
           DVR_INFO("indexer: secmem[%#x@%zx] allocated", len, p_ctx->dvr_buf);
 
           *p_sec_buf = (uint8_t *)p_ctx->dvr_buf;
@@ -951,8 +963,10 @@ int record_device_set_secure_buffer(Record_DeviceHandle_t handle, uint8_t **p_se
 
 size_t record_device_get_secure_private(Record_DeviceHandle_t handle)
 {
-  (void)(handle);
-  return sects_sess;
+  Record_DeviceContext_t *p_ctx;
+  p_ctx = (Record_DeviceContext_t *)handle;
+  DVR_RETURN_IF_FALSE(p_ctx);
+  return p_ctx->sects_sess;
 }
 
 int record_device_write(Record_DeviceHandle_t handle, void *buf, size_t len, int timeout)
