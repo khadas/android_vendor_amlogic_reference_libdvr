@@ -130,7 +130,7 @@ static int dvr_indexer_record_index_read(DVR_RecordContext_t *p_ctx, Record_Devi
 
     rb->size += len;
 
-    if (len <= 0 || (len % 188) != 0) {
+    if (len < 0 || (len % 188) != 0) {
       return -1;
     }
 

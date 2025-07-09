@@ -1274,9 +1274,11 @@ static int data_decrypt(void *playback, dvr_io_t *io, DVR_CryptoParams_t *crypto
   }
   return ret;
 }
-
+/*ret: 1-start, 2-speed changed, 0-no action*/
 static int dvr_playback_fffb_start(DVR_Playback_t *player, DVR_PlaybackSegmentInfo_t *seg, int time_offset)
 {
+  int ret = 0;
+
   dvr_mutex_lock(&player->lock);
 
   if (!player->fffb_started) {
@@ -1299,12 +1301,18 @@ static int dvr_playback_fffb_start(DVR_Playback_t *player, DVR_PlaybackSegmentIn
 
     player->fffb_started = 1;
 
+    ret = 1;
+
   } else {
-    player->fffb_ctx.speed = player->speed;
+
+    if (player->fffb_ctx.speed != player->speed) {
+      player->fffb_ctx.speed = player->speed;
+      ret = 2;
+    }
   }
 
   dvr_mutex_unlock(&player->lock);
-  return 0;
+  return ret;
 }
 
 static int _playback_fffb_action_reached_begin(DVR_Playback_t *player)
@@ -1593,9 +1601,10 @@ static void* _dvr_playback_thread(void *arg)
                         real_read,
                         _dvr_playback_state_toString(player->state),
                         player->cmd.cur_cmd);
+
             goto_rewrite = DVR_FALSE;
-            if (!player->indexer_mode)
-              real_read = 0;
+            real_read = 0;
+
             player->play_flag = player->play_flag & (~DVR_PLAYBACK_STARTED_PAUSEDLIVE);
             player->first_frame = 0;
 

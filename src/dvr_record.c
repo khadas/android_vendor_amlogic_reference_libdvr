@@ -976,6 +976,10 @@ static int start_indexer(DVR_RecordContext_t *p_ctx, int pid, int fmt, int sc, i
       indexer_session,
       p_ctx->indexer? "ok" : "fail");
 
+  if (size % 188) {
+      DVR_ERROR("ERROR: rb size is not 188 aligned.");
+  }
+
   if (p_ctx->indexer) {
     dvr_indexer_video_param_t vp = {
       .pid = pid,
