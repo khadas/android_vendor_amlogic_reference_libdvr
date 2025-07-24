@@ -328,7 +328,7 @@ void *record_thread(void *arg)
       //restore the last bctx status
       bctx = p_ctx->last_bctx;
 
-      DVR_INFO("indexer: use last bctx");
+      DVR_INFO("indexer: use last bctx(%p)", bctx);
 
     } else {
 
@@ -349,7 +349,9 @@ void *record_thread(void *arg)
         bctx->size = p_ctx->indexer->rb.len;
       }
 
-      DVR_INFO("indexer: new bctx");
+      DVR_INFO("indexer: new bctx(%p)", bctx);
+
+      p_ctx->last_bctx = bctx;
     }
   }
 
@@ -677,10 +679,8 @@ end:
   free((void *)buf_blk);
   free((void *)buf_out);
 
-  if (p_ctx->indexer) {
+  if (p_ctx->indexer)
     dvr_indexer_record_cleanup(p_ctx);
-    pthread_exit(bctx);
-  }
 
   DVR_INFO("exit %s", __func__);
 
@@ -1213,10 +1213,8 @@ int dvr_record_next_segment(DVR_RecordHandle_t handle, DVR_RecordStartParams_t *
   //DVR_RETURN_IF_FALSE(ret == DVR_SUCCESS);
 
   p_ctx->state = DVR_RECORD_STATE_STOPPED;
-  if (p_ctx->indexer)
-    pthread_join(p_ctx->thread, (void**)&p_ctx->last_bctx);
-  else
-    pthread_join(p_ctx->thread, NULL);
+
+  pthread_join(p_ctx->thread, NULL);
 
   //add index file store
   if (SEG_CALL_IS_VALID(update_pts_force)) {
@@ -1337,6 +1335,7 @@ int dvr_record_next_segment(DVR_RecordHandle_t handle, DVR_RecordStartParams_t *
         DVR_RETURN_IF_FALSE(ret == DVR_SUCCESS);
 
         if (p_ctx->last_bctx) {
+          DVR_INFO("free bctx(%p)", p_ctx->last_bctx);
           free(p_ctx->last_bctx);
           p_ctx->last_bctx = NULL;
         }
@@ -1380,13 +1379,7 @@ int dvr_record_stop_segment(DVR_RecordHandle_t handle, DVR_RecordSegmentInfo_t *
   if (p_ctx->is_vod) {
     p_ctx->segment_info.duration = 10*1000; //debug, should delete it
   } else {
-    if (p_ctx->indexer) {
-      void *to_free = NULL;
-      pthread_join(p_ctx->thread, &to_free);
-      free(to_free);
-    } else {
-      pthread_join(p_ctx->thread, NULL);
-    }
+    pthread_join(p_ctx->thread, NULL);
 
     ret = record_device_stop(p_ctx->dev_handle);
     //DVR_RETURN_IF_FALSE(ret == DVR_SUCCESS);
@@ -1436,6 +1429,7 @@ end:
     p_ctx->indexer = NULL;
 
     if (p_ctx->last_bctx) {
+      DVR_INFO("free bctx(%p)", p_ctx->last_bctx);
       free(p_ctx->last_bctx);
       p_ctx->last_bctx = NULL;
     }

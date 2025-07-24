@@ -241,8 +241,11 @@ int dvr_indexer_record_read_data(DVR_RecordContext_t *p_ctx, dvr_io_t *io, int t
   log_inf("R: l1/2(%x/%x), t(%x), stat:%d", len, len2, p_ctx->r_total, p_ctx->state);
 
   if (blk_mode && len != p_ctx->block_size) {
-    len = len2 = 0;
-    log_err("record_read: error: read not in block mode.");
+    if ((p_ctx->state == DVR_RECORD_STATE_PAUSE || p_ctx->state == DVR_RECORD_STATE_STARTED)) {
+      log_err("record_read: warning: [block mode] read not in block.");
+    } else {
+      log_inf("record_read: [block mode] partial read %#x.", len);
+    }
   }
 
   return len + len2;

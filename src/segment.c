@@ -273,7 +273,6 @@ int segment_update_pts_force(Segment_Handle_t handle, uint64_t pts, loff_t offse
 {
   Segment_Context_t *p_ctx;
   char buf[256];
-  int record_diff = 0;
 
   p_ctx = (Segment_Context_t *)handle;
   DVR_RETURN_IF_FALSE(p_ctx);
@@ -308,7 +307,6 @@ int segment_update_pts_force(Segment_Handle_t handle, uint64_t pts, loff_t offse
     }
   }
 
-  record_diff = pts - p_ctx->last_record_pts;
   if (strlen(buf) > 0) {
     DVR_INFO("%s force pcr:%llu buf:%s", __func__, pts, buf);
     fputs(buf, p_ctx->index_fp);
@@ -329,7 +327,6 @@ int segment_update_pts_with_index(Segment_Handle_t handle, uint64_t pts, loff_t 
 {
   Segment_Context_t *p_ctx;
   char buf[256];
-  int record_diff = 0;
   uint64_t time = 0;
   int first = 0;
 
@@ -387,8 +384,7 @@ int segment_update_pts_with_index(Segment_Handle_t handle, uint64_t pts, loff_t 
     time = p_ctx->cur_time;
   }
 
-  record_diff = pts - p_ctx->last_record_pts;
-  if (pusi || record_diff > PCR_RECORD_INTERVAL_MS || p_ctx->last_record_pts == ULLONG_MAX) {
+  if (pusi || p_ctx->last_record_pts == ULLONG_MAX || (pts - p_ctx->last_record_pts) > PCR_RECORD_INTERVAL_MS) {
     if (pusi) {
       if (first) {
         first = 0;
