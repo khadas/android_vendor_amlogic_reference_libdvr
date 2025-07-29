@@ -19,7 +19,14 @@ LIBAMDVR_SRCS := \
 	src/segment.c\
 	src/segment_dataout.c\
 	src/am_crypt.c\
-	src/dvr_mutex.c
+	src/dvr_mutex.c\
+	src/ts_indexer.c\
+	src/dvr_indexer.c\
+	src/dvr_indexer_record.c\
+	src/dvr_indexer_playback.c\
+	src/dvr_dump.c\
+	src/dvr_tsx_crypt.c\
+
 
 LIBAMDVR_OBJS := $(patsubst %.c,$(OUT_DIR)/%.o,$(LIBAMDVR_SRCS))
 
