@@ -150,6 +150,17 @@ static int dvr_ts_indexer_deinit_rb(dvr_indexer_t *indexer)
   return ret;
 }
 
+#define RESET_SECTS_FUNC_PTRS() do {\
+    sects_init = NULL;\
+    sects_deinit = NULL;\
+    sects_open = NULL;\
+    sects_close = NULL;\
+    sects_set_video = NULL;\
+    sects_parse = NULL;\
+    sects_malloc = NULL;\
+    sects_free = NULL;\
+    sects_map2inj = NULL;\
+  } while(0)
 
 static int load_api(dvr_indexer_t *indexer, int sec_mode, int no_init)
 {
@@ -177,8 +188,9 @@ static int load_api(dvr_indexer_t *indexer, int sec_mode, int no_init)
           g_no_init = no_init;
         } else {
           log_err("fail to dlsym SECTS_XXX.");
-          sects_init = sects_deinit = sects_open = sects_close =
-              sects_set_video = sects_parse = sects_malloc = sects_free = sects_map2inj = NULL;
+
+          RESET_SECTS_FUNC_PTRS();
+
           dlclose(dl);
           dl = NULL;
         }
@@ -210,8 +222,7 @@ static int unload_api(dvr_indexer_t *indexer, int sec_mode)
         if (!g_no_init && sects_deinit)
           sects_deinit();
 
-        sects_init = sects_deinit = sects_open = sects_close =
-            sects_set_video = sects_parse = sects_malloc = sects_free = sects_map2inj = NULL;
+        RESET_SECTS_FUNC_PTRS();
 
         dlclose(dl);
         dl = NULL;
