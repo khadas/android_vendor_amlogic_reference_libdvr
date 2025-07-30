@@ -3428,6 +3428,11 @@ int dvr_playback_resume(DVR_PlaybackHandle_t handle) {
     return DVR_FAILURE;
   }
 
+  if (player->indexer_mode) {
+    dvr_indexer_playback_fffb_stop(&player->fffb_ctx);
+    player->fffb_started = 0;
+  }
+
   if (dvr_playback_check_limit(handle)) {
     //get id and pos to check if we can seek to this pos
     DVR_PB_INFO("player start calculate time");
