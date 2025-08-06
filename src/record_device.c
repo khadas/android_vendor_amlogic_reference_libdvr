@@ -228,6 +228,9 @@ int record_device_open(Record_DeviceHandle_t *p_handle, Record_DeviceOpenParams_
     p_ctx->streams[i].pid = DVR_INVALID_PID;
     p_ctx->streams[i].fid = -1;
   }
+
+  p_ctx->last_wp = 0;
+
   /*Open dvr device*/
   memset(dev_name, 0, sizeof(dev_name));
   snprintf(dev_name, sizeof(dev_name), "/dev/dvb0.dvr%d", params->dmx_dev_id);

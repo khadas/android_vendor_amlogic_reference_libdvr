@@ -1125,6 +1125,7 @@ int dvr_record_start_segment(DVR_RecordHandle_t handle, DVR_RecordStartParams_t 
         int sc = _SC(params->segment.pids[i].type);
         ret = record_device_add_pid(sc? p_ctx->dev_handle : p_ctx->dev_handle2,
             params->segment.pids[i].pid);
+        DVR_INFO("%s, add pid:%#x%s", __func__, params->segment.pids[i].pid, sc? "(sec)":"");
         DVR_RETURN_IF_FALSE(ret == DVR_SUCCESS);
       }
 
