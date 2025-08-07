@@ -92,6 +92,7 @@ typedef struct {
   int                             indexer_fmt;
   DVR_RecordFlag_t                flags;
 
+  int                             dmx_dev_id;
   /*dev2 is only for cas-tse mode*/
   int                             dmx2_dev_id;
   Record_DeviceHandle_t           dev_handle2;                          /**< DVR device handle2, used only in indexer mode, for cas-non-secure path*/

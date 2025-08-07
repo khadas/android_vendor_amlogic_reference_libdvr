@@ -782,6 +782,8 @@ int dvr_record_open(DVR_RecordHandle_t *p_handle, DVR_RecordOpenParams_t *params
     }
   }
 
+  p_ctx->dmx_dev_id = params->dmx_dev_id;
+
   p_ctx->block_size = (params->flush_size > 0 ? params->flush_size : RECORD_BLOCK_SIZE);
 
   p_ctx->enc_func = NULL;
@@ -1104,6 +1106,17 @@ int dvr_record_start_segment(DVR_RecordHandle_t handle, DVR_RecordStartParams_t 
     if (p_ctx->cas_mode == 2
         && p_ctx->flags & DVR_RECORD_FLAG_INDEXED) {
 
+      DVB_DemuxSource_t src = 0;
+      if (dvb_get_demux_source(p_ctx->dmx_dev_id, &src) == 0) {
+        if (dvb_set_demux_source(p_ctx->dmx2_dev_id, src) == 0) {
+          DVR_INFO("%s: dmx2 source set to:%d", __func__, src);
+        } else {
+          DVR_ERROR("%s: fail to set dmx2 source:%d", __func__, src);
+        }
+      } else {
+        DVR_ERROR("%s: fail to get dmx[%d]'s source ", __func__, p_ctx->dmx_dev_id);
+      }
+
       //p_ctx->dmx2_dev_id = dvr_prop_read_int("vendor.tv.libdvr.indexer.dmx2", p_ctx->dmx2_dev_id);
       //int p_ctx->dmx2_flush_size = dvr_prop_read_int("vendor.tv.libdvr.indexer.dmx2_flush_size", 188 * 256);
       p_ctx->dmx2_ringbuf_size = dvr_prop_read_int("vendor.tv.libdvr.indexer.dmx2_rb_size", 10 * 188 * 1024);
@@ -1125,7 +1138,7 @@ int dvr_record_start_segment(DVR_RecordHandle_t handle, DVR_RecordStartParams_t 
         int sc = _SC(params->segment.pids[i].type);
         ret = record_device_add_pid(sc? p_ctx->dev_handle : p_ctx->dev_handle2,
             params->segment.pids[i].pid);
-        DVR_INFO("%s, add pid:%#x%s", __func__, params->segment.pids[i].pid, sc? "(sec)":"");
+        DVR_INFO("%s: add pid:%#x%s", __func__, params->segment.pids[i].pid, sc? "(sec)":"");
         DVR_RETURN_IF_FALSE(ret == DVR_SUCCESS);
       }
 
