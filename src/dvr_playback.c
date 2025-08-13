@@ -1379,20 +1379,22 @@ static void* _dvr_playback_thread(void *arg)
     }
   }
 
+  int buf_len_large = buf_len;
+
   #define MAX_DEC_OUT_SIZE (188 * 1024 * 4)
   if (!(player->play_flag & DVR_PLAYBACK_FLAG_BLOCKDEC)
       && !player->dec_func
       && player->indexer_mode
       && buf_len < MAX_DEC_OUT_SIZE) {
 
-    DVR_PB_INFO("block_size(not block mode) is too small for indexer mode, adjusted from %#x to %#x",
+    DVR_PB_INFO("block_size(not block mode) is too small for fffb(indexer) mode, adjusted from %#x to %#x",
         buf_len, MAX_DEC_OUT_SIZE);
 
-    buf_len = dec_buf_size = MAX_DEC_OUT_SIZE;
+    buf_len_large = dec_buf_size = MAX_DEC_OUT_SIZE;
     dec_buf_size += 188;
   }
 
-  uint8_t *buf = malloc(buf_len);
+  uint8_t *buf = malloc(buf_len_large);
   if (!buf) {
     DVR_PB_INFO("Malloc buffer failed");
     return NULL;
@@ -1422,8 +1424,8 @@ static void* _dvr_playback_thread(void *arg)
     DVR_PB_INFO("get segment error");
     return NULL;
   }
-  DVR_PB_INFO("--player->vendor %d,player->has_video[%d] bufsize[0x%x]whole block[%d] play_flags[%#x]",
-                player->vendor, player->has_video, buf_len, b_write_whole_block, player->play_flag);
+  DVR_PB_INFO("--player->vendor %d,player->has_video[%d] bufsize[0x%x]bufsize2[0x%x]whole block[%d] play_flags[%#x]",
+                player->vendor, player->has_video, buf_len, buf_len_large, b_write_whole_block, player->play_flag);
   //get play statue not here,send ok event when vendor is aml or only audio channel if not send ok event
   if (((player->first_trans_ok == DVR_FALSE) && (player->vendor == DVR_PLAYBACK_VENDOR_AML) ) ||
     (player->first_trans_ok == DVR_FALSE && player->has_video == DVR_FALSE)) {
@@ -1749,7 +1751,7 @@ read_again:
     memset(&io, 0, sizeof(io));
 
     io.out = (size_t)buf + real_read;
-    io.out_size = buf_len - real_read;
+    io.out_size = buf_len_large - real_read;
     io.out_type = 0;
 
     int read_more = 0;
