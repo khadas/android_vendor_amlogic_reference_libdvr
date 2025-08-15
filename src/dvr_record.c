@@ -704,7 +704,11 @@ int dvr_record_open(DVR_RecordHandle_t *p_handle, DVR_RecordOpenParams_t *params
   }
   DVR_RETURN_IF_FALSE(i < MAX_DVR_RECORD_SESSION_COUNT);
   DVR_RETURN_IF_FALSE(record_ctx[i].state == DVR_RECORD_STATE_CLOSED);
+
   p_ctx = &record_ctx[i];
+  memset(p_ctx, 0, sizeof(DVR_RecordContext_t));
+  p_ctx->state = DVR_RECORD_STATE_CLOSED;
+
   DVR_INFO("%s , current state:%d, dmx_id:%d, notification_size:%zu, flags:%#x, keylen:%d ",
         __func__, p_ctx->state, params->dmx_dev_id,
     params->notification_size,
@@ -816,7 +820,7 @@ int dvr_record_open(DVR_RecordHandle_t *p_handle, DVR_RecordOpenParams_t *params
 
     if (secure) {
       uint8_t *p_sec_buf = NULL;
-      uint32_t sec_buf_len = 188 * 1024 * 8;
+      uint32_t sec_buf_len = 188 * 1024 * 20;
 
       int ret = record_device_set_secure_buffer(p_ctx->dev_handle, &p_sec_buf, sec_buf_len);
       DVR_INFO("%s: [EXT TSE] set secmem[size:%#x], ret:%d", __func__, sec_buf_len, ret);
@@ -834,6 +838,14 @@ int dvr_record_open(DVR_RecordHandle_t *p_handle, DVR_RecordOpenParams_t *params
     ret = dvr_tsx_crypt_open(&p_ctx->tse_crypt);
     DVR_INFO("%s: [EXT TSE] tsx crypt open, dmx:%d, sec:%d, ret:%d",
       __func__, p_ctx->tse_crypt.dmx_dev_id, secure, ret);
+  }
+
+  if (params->flags & DVR_RECORD_FLAG_INDEXED) {
+    p_ctx->mctx = calloc(1, sizeof(dvr_indexer_merge_context_t));
+    DVR_INFO("indexer: new mctx(%p)", p_ctx->mctx);
+
+    p_ctx->mctx->commit_size = dvr_prop_read_int("vendor.tv.libdvr.commit_size", 188 * 1024);
+    DVR_INFO("indexer: commit_size: %#x", p_ctx->mctx->commit_size);
   }
 
   *p_handle = p_ctx;
@@ -1446,6 +1458,12 @@ end:
       DVR_INFO("free bctx(%p)", p_ctx->last_bctx);
       free(p_ctx->last_bctx);
       p_ctx->last_bctx = NULL;
+    }
+
+    if (p_ctx->mctx) {
+      DVR_INFO("free mctx(%p)", p_ctx->mctx);
+      free(p_ctx->mctx);
+      p_ctx->mctx = NULL;
     }
   }
 

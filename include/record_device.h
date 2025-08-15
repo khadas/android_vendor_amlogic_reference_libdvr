@@ -10,7 +10,7 @@ extern "C" {
 
 /**\brief DVR record handle*/
 typedef void* Record_DeviceHandle_t;
-#define record_device_is_valid_handle(_h) (!!_h)
+#define record_device_is_valid_handle(_h) (!!(_h))
 
 /**\brief DVR record open parameters*/
 typedef struct Record_DeviceOpenParams_t_s {

@@ -113,6 +113,8 @@ typedef struct {
   */
   uint8_t                         *out_buf;
   size_t                          out_buf_size;
+
+  struct dvr_indexer_merge_s      *mctx;
 } DVR_RecordContext_t;
 
 

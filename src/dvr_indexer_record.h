@@ -41,6 +41,35 @@ struct dvr_indexer_rec_blk_s {
 
 typedef struct dvr_indexer_rec_blk_s dvr_indexer_rec_blk_t;
 
+typedef struct {
+  uint64_t addr;
+  int size;
+  int type;
+} dvr_mem_t;
+
+struct dvr_indexer_merge_s {
+  //match the PUSI_ARRAY_SIZE_MAX
+  #define MERGE_MEM_CNT_MAX 400
+  dvr_mem_t bufs[MERGE_MEM_CNT_MAX];
+  int cnt;
+  int size;
+
+  dvr_indexer_pusi_t pusi[MERGE_MEM_CNT_MAX];
+  int pusi_cnt;
+
+  dvr_mem_t out;
+
+  int commit_size;
+
+  int flag;
+  #define INDEXER_MERGE_FLAG_PART_MASK 0x3
+  #define INDEXER_MERGE_FLAG_1ST_PART 0x1
+  #define INDEXER_MERGE_FLAG_2ND_PART 0x2
+};
+
+typedef struct dvr_indexer_merge_s dvr_indexer_merge_context_t;
+
+
 int dvr_indexer_record_read_data(DVR_RecordContext_t *p_ctx, dvr_io_t *io, int timeout);
 int dvr_indexer_record_read_data_blocked(DVR_RecordContext_t *p_ctx, dvr_io_t *io, int timeout);
 

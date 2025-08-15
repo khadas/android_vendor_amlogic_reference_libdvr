@@ -43,6 +43,7 @@
   ((_r_ctx)->state == DVR_RECORD_STATE_STARTED/* || (_r_ctx)->state == DVR_RECORD_STATE_PAUSE*/)
 
 
+
 static int dvr_indexer_record_read_secure(DVR_RecordContext_t *p_ctx, Record_DeviceHandle_t dev, dvr_io_t *io, int timeout)
 {
   (void)(timeout);
@@ -662,6 +663,7 @@ static int save_indexed_data(DVR_RecordContext_t *p_ctx,
     dvr_io_t *buf1,
     dvr_io_t *buf2,
     dvr_indexer_pusi_t *pusi,
+    int pusi_cnt,
     dvr_indexer_stat_context_t *sctx)
 {
   int len = 0;
@@ -720,18 +722,46 @@ static int save_indexed_data(DVR_RecordContext_t *p_ctx,
     }
 
     if (SEG_CALL_IS_VALID(tell_position) && SEG_CALL_IS_VALID(update_pts_with_index)) {
-      loff_t pos = 0;
 
+      loff_t pos = 0;
       SEG_CALL_RET(tell_position, (p_ctx->segment_handle), pos);
 
-      SEG_CALL(update_pts_with_index,
-          (p_ctx->segment_handle, p_ctx->segment_info.duration, pos - total, pusi));
+      loff_t off = 0;
+      dvr_indexer_merge_context_t *mctx = p_ctx->mctx;
 
-      if (pusi) {
-        log_inf("W: l1/2(%x/%x), w1/2(%x:%x), pos(%llx), pts(%llx), F(%x)",
-            len, len2, ret, ret2,
-            pos - total, pusi->pts, pusi->flags);
-      } else {
+      int i;
+      for (i = 0; i < pusi_cnt; i++) {
+
+        uint64_t s1, s2;
+        dvr_indexer_get_pusi_size2(p_ctx->indexer, &pusi[i], &s1, &s2);
+
+        if (s2 && (mctx->flag & INDEXER_MERGE_FLAG_PART_MASK) == INDEXER_MERGE_FLAG_1ST_PART) {
+          log_inf("W: l1/2(%x/%x), w1/2(%x:%x), pos(%llx), pts(%llx), F(%x) 1p",
+              len, len2, ret, ret2,
+              pos - total + off, pusi[i].pts, pusi[i].flags);
+
+          off += s1;
+
+        } else {
+          SEG_CALL(update_pts_with_index,
+              (p_ctx->segment_handle, p_ctx->segment_info.duration, pos - total + off, &pusi[i]));
+
+          log_inf("W: l1/2(%x/%x), w1/2(%x:%x), pos(%llx), pts(%llx), F(%x)",
+              len, len2, ret, ret2,
+              pos - total + off, pusi[i].pts, pusi[i].flags);
+
+          if (s2 && (mctx->flag & INDEXER_MERGE_FLAG_PART_MASK) == INDEXER_MERGE_FLAG_2ND_PART)
+            off += s2;
+          else
+            off += s1;
+        }
+      }
+
+      if (pusi_cnt && total != off) {
+        log_err("error: total:%#x off:%#llx", total, off);
+      }
+
+      if (!pusi_cnt) {
         log_inf("W: l1/2(%x/%x), w1/2(%x:%x), pos(%llx)",
             len, len2, ret, ret2,
             pos - total);
@@ -757,6 +787,152 @@ static int save_indexed_data(DVR_RecordContext_t *p_ctx,
   return total;
 }
 
+
+static int save_indexed_data_commit(DVR_RecordContext_t *p_ctx, dvr_indexer_stat_context_t *sctx)
+{
+  int ret = 0;
+  dvr_indexer_merge_context_t *mctx = p_ctx->mctx;
+
+  if (!mctx->cnt)
+      return 0;
+
+  dvr_io_t buf = {
+    .in = mctx->bufs[0].addr,
+    .in_size = mctx->size,
+    .in_type = mctx->bufs[0].type,
+
+    .out = mctx->out.addr,
+    .out_size = mctx->out.size,
+    .out_type = mctx->out.type,
+  };
+
+  ret = save_indexed_data(p_ctx, &buf, NULL, mctx->pusi, mctx->pusi_cnt, sctx);
+
+  mctx->cnt = 0;
+  mctx->size = 0;
+
+  mctx->pusi_cnt = 0;
+  mctx->flag = 0;
+
+  return ret;
+}
+
+static int save_indexed_data_merge(DVR_RecordContext_t *p_ctx,
+    dvr_io_t *buf1,
+    dvr_io_t *buf2,
+    dvr_indexer_pusi_t *pusi,
+    dvr_indexer_stat_context_t *sctx)
+{
+  int ret = 0;
+  int total = 0;
+
+  dvr_indexer_merge_context_t *mctx = p_ctx->mctx;
+
+  /*
+    commit right now:
+    case 1. force: buf1 == null && buf2 == null
+    case 2. run out of array
+    case 3. buffer loop: buf2 != null
+    case 4. merge size exceeded: (size + buf1->in_size) > MERGE_SIZE_MAX
+    case 5. addr gap: last_buf->addr + last_buf->size + 1 != buf1->in
+    case 6. out buffer changed: out.addr != buf1->out || out.size != buf1->out_size
+  */
+
+  if (!buf1 && !buf2) {
+    log_inf("%s: commit(force)", __func__);
+    ret = save_indexed_data_commit(p_ctx, sctx);
+    return ret;
+  }
+
+  else if (mctx->cnt >= MERGE_MEM_CNT_MAX) {
+    log_inf("%s: commit(run out of array)", __func__);
+
+    ret = save_indexed_data_commit(p_ctx, sctx);
+    if (ret < 0)
+      return ret;
+  }
+
+  if (!buf1) {
+    log_inf("%s: error:bad buf1", __func__);
+    return ret;
+  }
+
+  else if (buf2->in && buf2->in_size) {
+    //see the action below
+  }
+
+  else if (mctx->size && (mctx->size + buf1->in_size > mctx->commit_size)) {
+    log_inf("%s: commit( %#x + %#x > MERGE_MAX(%#x) )", __func__, mctx->size, buf1->in_size, mctx->commit_size);
+
+    ret = save_indexed_data_commit(p_ctx, sctx);
+    if (ret < 0)
+      return ret;
+  }
+
+  else if (mctx->cnt && (mctx->bufs[mctx->cnt - 1].addr + mctx->bufs[mctx->cnt - 1].size != buf1->in)) {
+    log_inf("%s: commit(addr gap: last:%llx now:%llx)", __func__,
+      mctx->bufs[mctx->cnt - 1].addr + mctx->bufs[mctx->cnt - 1].size, buf1->in);
+
+    ret = save_indexed_data_commit(p_ctx, sctx);
+    if (ret < 0)
+      return ret;
+  }
+
+  else if (mctx->cnt &&
+      (mctx->out.addr != buf1->out
+        || mctx->out.size != buf1->out_size
+        || mctx->out.type != buf1->out_type)) {
+    log_inf("%s: commit(out buffer changed %#x@%#llx&%#x->%#x@%#llx&%#x)",
+      __func__,
+      mctx->out.size, mctx->out.addr, mctx->out.type,
+      buf1->out_size, buf1->out, buf1->out_type);
+
+    ret = save_indexed_data_commit(p_ctx, sctx);
+    if (ret < 0)
+      return ret;
+  }
+
+
+  mctx->out.addr = buf1->out;
+  mctx->out.size = buf1->out_size;
+  mctx->out.type = buf1->out_type;
+
+  /*add to buf list*/
+  dvr_mem_t *pb = &mctx->bufs[mctx->cnt++];
+  pb->addr = buf1->in;
+  pb->size = buf1->in_size;
+  pb->type = buf1->in_type;
+
+  mctx->size += buf1->in_size;
+
+  dvr_indexer_pusi_t *pu = &mctx->pusi[mctx->pusi_cnt++];
+  *pu = *pusi;
+
+  if (buf2 && buf2->in) {
+    /*the pusi should commit with the buf2, not buf1*/
+
+    log_inf("%s: commit(buffer loop)", __func__);
+
+    mctx->flag |= INDEXER_MERGE_FLAG_1ST_PART;
+    ret = save_indexed_data_commit(p_ctx, sctx);
+    if (ret < 0)
+      return ret;
+
+    pb = &mctx->bufs[mctx->cnt++];
+    pb->addr = buf2->in;
+    pb->size = buf2->in_size;
+    pb->type = buf2->in_type;
+
+    mctx->size += buf2->in_size;
+
+    dvr_indexer_pusi_t *pu = &mctx->pusi[mctx->pusi_cnt++];
+    *pu = *pusi;
+    mctx->flag |= INDEXER_MERGE_FLAG_2ND_PART;
+  }
+
+  return ret;
+}
+
 /*
   iterate data blocks with pusi, write data from rb(may need re-encrypt) to seg file.
   io: use the internal buf saved in [out] for encryption.
@@ -766,6 +942,8 @@ static int dvr_indexer_record_save_indexed_data(DVR_RecordContext_t *p_ctx, dvr_
   int total = 0;
   dvr_indexer_pusi_t *pusi;
   dvr_io_t buf;
+  int ret = 0;
+
 
   memset(&buf, 0, sizeof(buf));
 
@@ -774,8 +952,6 @@ static int dvr_indexer_record_save_indexed_data(DVR_RecordContext_t *p_ctx, dvr_
   dvr_io_t buf2 = buf;
 
   while ((pusi = dvr_indexer_get_pusi(p_ctx, &buf, &buf2))) {
-
-    int ret = -1;
 
     //check to exit, may cost too much time to finish the loop
     if (!recorder_running(p_ctx))
@@ -797,7 +973,7 @@ static int dvr_indexer_record_save_indexed_data(DVR_RecordContext_t *p_ctx, dvr_
 
       buf_tmp.in_type = buf_tmp.out_type = buf.out_type;
 
-      ret = save_indexed_data(p_ctx, &buf_tmp, NULL, NULL, sctx);
+      ret = save_indexed_data(p_ctx, &buf_tmp, NULL, NULL, 0, sctx);
 
       if (ret < 0) {
         log_err("record_save: error: fail to save head data.");
@@ -829,8 +1005,7 @@ static int dvr_indexer_record_save_indexed_data(DVR_RecordContext_t *p_ctx, dvr_
     buf2.in_type = buf.in_type;
     buf2.out_type = buf.out_type;
 
-    ret = save_indexed_data(p_ctx, &buf, &buf2, pusi, sctx);
-
+    ret = save_indexed_data_merge(p_ctx, &buf, &buf2, pusi, sctx);
     if (ret < 0) {
       log_err("record_save: error: fail to save indexed data.");
       break;
@@ -839,6 +1014,15 @@ static int dvr_indexer_record_save_indexed_data(DVR_RecordContext_t *p_ctx, dvr_
     total += ret;
 
     memset(pusi, 0, sizeof(dvr_indexer_pusi_t));
+  }
+
+  /*force commit*/
+  ret = save_indexed_data_merge(p_ctx, NULL, NULL, NULL, sctx);
+
+  if (ret < 0) {
+    log_err("record_save: error: fail to commit indexed data.");
+  } else {
+    total += ret;
   }
 
   return total;

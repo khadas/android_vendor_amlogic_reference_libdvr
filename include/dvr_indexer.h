@@ -40,6 +40,15 @@ typedef struct {
 
 } dvr_indexer_t;
 
+#define dvr_indexer_get_pusi_size(_idxer, _pusi) \
+  (((_pusi)->end > (_pusi)->start)?\
+    (_pusi)->end - (_pusi)->start + 1 : (_idxer)->rb.len - (_pusi)->start + (_pusi)->end + 1)
+
+#define dvr_indexer_get_pusi_size2(_idxer, _pusi, _psize1, _psize2) do {\
+  if ((_pusi)->end > (_pusi)->start) { *(_psize1) = (_pusi)->end - (_pusi)->start + 1; *(_psize2) = 0; } \
+  else { *(_psize1) = (_idxer)->rb.len - (_pusi)->start; *(_psize2) = (_pusi)->end + 1; } \
+} while (0)
+
 dvr_indexer_t *dvr_indexer_open(int sec_mode, size_t buf, size_t size, size_t indexer_session);
 
 void dvr_indexer_close(dvr_indexer_t *);
