@@ -527,6 +527,9 @@ static int block_write(DVR_RecordContext_t *p_ctx, dvr_io_t *io,
           (now.tv_sec*1000 + now.tv_nsec/1000000) -
           (sctx->time_rec_start->tv_sec*1000 + sctx->time_rec_start->tv_nsec/1000000);
 
+      *sctx->time_rec_last = now;
+      *sctx->time_rec_last_valid = 1;
+
       if (*sctx->time_last_store == 0)
         *sctx->time_last_store = p_ctx->segment_info.duration;
     }
@@ -709,6 +712,9 @@ static int save_indexed_data(DVR_RecordContext_t *p_ctx,
         p_ctx->segment_info.duration =
             (now.tv_sec*1000 + now.tv_nsec/1000000) -
             (sctx->time_rec_start->tv_sec*1000 + sctx->time_rec_start->tv_nsec/1000000);
+
+        *sctx->time_rec_last = now;
+        *sctx->time_rec_last_valid = 1;
 
         if (*sctx->time_last_store == 0)
           *sctx->time_last_store = p_ctx->segment_info.duration;

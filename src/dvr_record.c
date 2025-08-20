@@ -269,6 +269,23 @@ void *record_thread(void *arg)
   DVR_NewDmxSecureBuffer_t new_dmx_secure_buf;
   int first_read = 0;
 
+  clock_gettime(CLOCK_MONOTONIC, &start_ts);
+
+  if (p_ctx->last_rec_end_valid) {
+    int compensation = dvr_prop_read_int("vendor.tv.libdvr.compensation", 1);
+
+    if (compensation) {
+      #define _t_diff(_t1, _t2) (((_t1)->tv_sec*1000 + (_t1)->tv_nsec/1000000) -\
+              ((_t2)->tv_sec*1000 + (_t2)->tv_nsec/1000000))
+      DVR_INFO("%s, %ldms compensated.", __func__, _t_diff(&start_ts, &p_ctx->last_rec_end_ts));
+
+      start_ts = p_ctx->last_rec_end_ts;
+    }
+
+    p_ctx->last_rec_end_ts_valid = 0;
+    p_ctx->last_rec_end_valid = 0;
+  }
+
   SEG_CALL_INIT(&p_ctx->segment_ops);
 
   prctl(PR_SET_NAME,"DvrRecording");
@@ -328,7 +345,6 @@ void *record_thread(void *arg)
         buf_size, buf_out_size,
         block_mode);
 
-  clock_gettime(CLOCK_MONOTONIC, &start_ts);
   p_ctx->check_pts_count = 0;
   p_ctx->check_no_pts_count++;
   p_ctx->last_send_size = 0;
@@ -344,6 +360,8 @@ void *record_thread(void *arg)
   dvr_indexer_stat_context_t sctx = {
     .time_rec_start = &start_ts,
     .time_last_store = &pre_time,
+    .time_rec_last_valid = &p_ctx->last_rec_end_ts_valid,
+    .time_rec_last = &p_ctx->last_rec_end_ts,
   };
 
   dvr_indexer_rec_blk_t *bctx = NULL;
@@ -606,6 +624,8 @@ void *record_thread(void *arg)
         clock_gettime(CLOCK_MONOTONIC, &end_ts);
         p_ctx->segment_info.duration = (end_ts.tv_sec*1000 + end_ts.tv_nsec/1000000) -
           (start_ts.tv_sec*1000 + start_ts.tv_nsec/1000000) + pcr_rec_len;
+        p_ctx->last_rec_end_ts = end_ts;
+        p_ctx->last_rec_end_ts_valid = 1;
         if (pre_time == 0)
           pre_time = p_ctx->segment_info.duration;
         SEG_CALL(update_pts, (p_ctx->segment_handle, p_ctx->segment_info.duration, pos));
@@ -1254,6 +1274,9 @@ int dvr_record_next_segment(DVR_RecordHandle_t handle, DVR_RecordStartParams_t *
 
   pthread_join(p_ctx->thread, NULL);
 
+  if (p_ctx->last_rec_end_ts_valid)
+    p_ctx->last_rec_end_valid = 1;
+
   //add index file store
   if (SEG_CALL_IS_VALID(update_pts_force)) {
     SEG_CALL_RET_VALID(tell_position, (p_ctx->segment_handle), pos, -1);
@@ -1354,6 +1377,8 @@ int dvr_record_next_segment(DVR_RecordHandle_t handle, DVR_RecordStartParams_t *
 
   if (p_ctx->pts != ULLONG_MAX) {
     SEG_CALL(update_pts, (p_ctx->segment_handle, p_ctx->pts, 0));
+  } else {
+    SEG_CALL(update_pts, (p_ctx->segment_handle, 0, 0));
   }
 
   if (p_ctx->flags & DVR_RECORD_FLAG_INDEXED) {

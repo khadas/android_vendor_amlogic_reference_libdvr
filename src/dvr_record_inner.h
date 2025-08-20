@@ -115,6 +115,14 @@ typedef struct {
   size_t                          out_buf_size;
 
   struct dvr_indexer_merge_s      *mctx;
+
+  /*
+    there will be some time cost in segment changing,
+    the segment time should collect this gap as the data is not break.
+  */
+  int                             last_rec_end_valid;
+  int                             last_rec_end_ts_valid;
+  struct timespec                 last_rec_end_ts;
 } DVR_RecordContext_t;
 
 

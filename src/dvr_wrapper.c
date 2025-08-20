@@ -1119,7 +1119,6 @@ int dvr_wrapper_open_record (DVR_WrapperRecord_t *rec, DVR_WrapperRecordOpenPara
 
   ctx_reset(ctx);
 
-  ctx->record.param_open = *params;
   ctx->record.event_fn = params->event_fn;
   ctx->record.event_userdata = params->event_userdata;
 
@@ -1133,6 +1132,12 @@ int dvr_wrapper_open_record (DVR_WrapperRecord_t *rec, DVR_WrapperRecordOpenPara
   open_param.dmx_dev_id = params->dmx_dev_id;
   open_param.data_from_memory = 0;
   open_param.flags = params->flags;
+
+  int segment_size = dvr_prop_read_int("vendor.tv.libdvr.segment_size", -1);
+  if (segment_size != -1) {
+      DVR_WRAPPER_INFO("seg size changed: %lld -> %d", params->segment_size, segment_size);
+      params->segment_size = segment_size;
+  }
 
   int block_size = dvr_prop_read_int("vendor.tv.libdvr.blocksize", -1);
   if (block_size != -1)
@@ -1232,6 +1237,8 @@ int dvr_wrapper_open_record (DVR_WrapperRecord_t *rec, DVR_WrapperRecordOpenPara
     }
   }
 
+  ctx->record.param_open = *params;
+
   wrapper_mutex_unlock(&ctx->wrapper_lock);
 
   *rec = (DVR_WrapperRecord_t)ctx->sn;
@@ -1250,7 +1257,7 @@ int dvr_wrapper_close_record (DVR_WrapperRecord_t rec)
   DVR_RETURN_IF_FALSE(ctx);
 
   wrapper_mutex_lock(&ctx->wrapper_lock);
-  DVR_WRAPPER_INFO("close record(sn:%ld)\n", ctx->sn);
+  DVR_WRAPPER_INFO("libdvr_api, close_record(sn:%ld)\n", ctx->sn);
   WRAPPER_RETURN_IF_FALSE_WITH_UNLOCK(ctx_valid(ctx), &ctx->wrapper_lock);
 
   memset(&seg_info, 0, sizeof(seg_info));
@@ -1674,7 +1681,6 @@ int dvr_wrapper_open_playback (DVR_WrapperPlayback_t *playback, DVR_WrapperPlayb
 
   ctx_reset(ctx);
 
-  ctx->playback.param_open = *params;
   ctx->playback.event_fn = params->event_fn;
   ctx->playback.event_userdata = params->event_userdata;
   ctx->current_segment_id = 0;
@@ -1719,6 +1725,9 @@ int dvr_wrapper_open_playback (DVR_WrapperPlayback_t *playback, DVR_WrapperPlayb
   if (error) {
     DVR_WRAPPER_INFO("playback set decrypt callback fail(error:%d).\n", error);
   }
+
+  ctx->playback.param_open = *params;
+
   wrapper_mutex_unlock(&ctx->wrapper_lock);
 
   *playback = (DVR_WrapperPlayback_t)ctx->sn;

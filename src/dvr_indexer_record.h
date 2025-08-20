@@ -21,6 +21,8 @@ extern "C" {
 typedef struct {
   struct timespec *time_rec_start; /*rec start time*/
   time_t *time_last_store;        /*last store time*/
+  int *time_rec_last_valid;        /*rec last time valid*/
+  struct timespec *time_rec_last;  /*rec last time*/
 } dvr_indexer_stat_context_t;
 
 struct dvr_indexer_rec_blk_s {
