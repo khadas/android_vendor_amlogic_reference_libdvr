@@ -32,6 +32,7 @@
 #define DVR_PB_FATAL(...) DVR_LOG_PRINT(LOG_LV_FATAL, PB_LOG_TAG, __VA_ARGS__)
 
 #define VALID_PID(_pid_) ((_pid_)>0 && (_pid_)<0x1fff)
+#define PID_EQUAL(_pid1, _pid2) ((VALID_PID(_pid1) && VALID_PID(_pid2) && ((_pid1) == (_pid2))) || !(VALID_PID(_pid1) || (VALID_PID(_pid2))))
 
 #define FF_SPEED (2.0f)
 #define FB_SPEED (-1.0f)
@@ -2779,7 +2780,11 @@ static int _do_handle_pid_update(DVR_PlaybackHandle_t handle, DVR_PlaybackPids_t
     AmTsPlayer_setAudioMute(player->handle,1,1);
   }
 
-  if (now_pid.pid == set_pid.pid) {
+  if (!PID_EQUAL(now_pid.pid, set_pid.pid)) {
+    DVR_PB_INFO("pid update2: type(%d) (%d -> %d)", type, now_pid.pid, set_pid.pid);
+  }
+
+  if (PID_EQUAL(now_pid.pid, set_pid.pid)) {
     //do nothing
     return 0;
   } else if (player->cmd.state == DVR_PLAYBACK_STATE_START) {
