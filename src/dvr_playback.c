@@ -2594,7 +2594,7 @@ int dvr_playback_start(DVR_PlaybackHandle_t handle, DVR_PlaybackFlag_t flag) {
     }
   }
 
-
+  player->playback_start_time_ms = _dvr_time_getClock();
 
   dvr_mutex_unlock(&player->lock);
   _start_playback_thread(handle, (video_params.pid == player->fake_pid)? 1 : 0);
@@ -3947,6 +3947,13 @@ static int _dvr_get_play_cur_time(DVR_PlaybackHandle_t handle, uint64_t *id) {
   const DVR_Bool_t cond2 = (player->first_firstframe_event_received == DVR_FALSE);
   if ( cond1 && cond2 ) {
     DVR_PB_INFO("In case of SWPL208580, keep the progress position unchanged");
+    cur = (loff_t)player->first_start_time;
+    cache = 0;
+  }
+
+  const DVR_Bool_t cond3 = (_dvr_time_getClock() - player->playback_start_time_ms < 1000);
+  if ( cond3 ) {
+    // In case of SWPL218524, keep the progress position stationary during the first 1000ms of playback
     cur = (loff_t)player->first_start_time;
     cache = 0;
   }

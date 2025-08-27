@@ -409,6 +409,7 @@ typedef struct
   DVR_Buffer_t               dec_buf;/*decrypt buf[non-secure]*/
 
   int                        tsn_dmx_dev_id;
+  uint32_t                   playback_start_time_ms;
 } DVR_Playback_t;
 /**\endcond*/
 
