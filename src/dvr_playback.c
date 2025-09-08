@@ -1215,7 +1215,8 @@ static int data_decrypt(void *playback, dvr_io_t *io, DVR_CryptoParams_t *crypto
 
     io->out = io->out_size = io->out_type = 0;
 
-    if ((crypto_params->offset % (player->openParams.block_size)) != 0) {
+    if ((player->play_flag & DVR_PLAYBACK_FLAG_BLOCKDEC)
+        && (crypto_params->offset % (player->openParams.block_size)) != 0) {
       DVR_PB_INFO("offset is not block_size %d", player->openParams.block_size);
     }
 
@@ -1270,7 +1271,7 @@ static int data_decrypt(void *playback, dvr_io_t *io, DVR_CryptoParams_t *crypto
 #else
     io->out = io->in;
     io->out_size = io->in_size;
-    io->out_type = io->in_size;
+    io->out_type = io->in_type;
 #endif
   }
   return ret;
@@ -1384,7 +1385,7 @@ static void* _dvr_playback_thread(void *arg)
 
   #define MAX_DEC_OUT_SIZE (188 * 1024 * 4)
   if (!(player->play_flag & DVR_PLAYBACK_FLAG_BLOCKDEC)
-      && !player->dec_func
+      //&& !player->dec_func
       && player->indexer_mode
       && buf_len < MAX_DEC_OUT_SIZE) {
 

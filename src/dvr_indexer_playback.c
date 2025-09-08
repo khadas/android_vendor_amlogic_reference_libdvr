@@ -1022,7 +1022,7 @@ static int fffb_step_output(dvr_indexer_fffb_ctx_t *ctx, dvr_io_t *io, int blk,
         //set the out, maybe the decryptor want an output area
         .out = io->out,
         .out_size = io->out_size,
-        .out_type = 0,
+        .out_type = io->out_type,
       };
 
       //decrypt
