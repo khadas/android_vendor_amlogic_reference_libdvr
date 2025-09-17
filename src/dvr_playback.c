@@ -71,7 +71,7 @@ static int _dvr_playback_sent_transition_ok(DVR_PlaybackHandle_t handle, DVR_Boo
 static uint32_t dvr_playback_calculate_last_valid_segment(
   DVR_PlaybackHandle_t handle, uint64_t *segmentid, uint32_t *pos);
 static int get_effective_tsplayer_delay_time(DVR_Playback_t* playback, int *time);
-static int _dvr_get_play_cur_time(DVR_PlaybackHandle_t handle, uint64_t *id);
+static int _dvr_get_play_cur_time(DVR_PlaybackHandle_t handle, uint64_t *id, int real);
 
 static int _dvr_playback_fffb_replay_ext(DVR_PlaybackHandle_t handle, int indexer_mode);
 
@@ -1910,7 +1910,7 @@ read_again:
       DVR_Bool_t cond1 = (player->cur_segment_id == newest_segment->segment_id);
       int32_t time_end = _dvr_get_end_time((DVR_PlaybackHandle_t)player);
       uint64_t cur_seg_id = 0;
-      int32_t time_cur = _dvr_get_play_cur_time((DVR_PlaybackHandle_t)player, &cur_seg_id);
+      int32_t time_cur = _dvr_get_play_cur_time((DVR_PlaybackHandle_t)player, &cur_seg_id, 0);
       DVR_Bool_t cond2 = (cur_seg_id == player->cur_segment_id && time_end - time_cur < 1000);
       if (cond1 && cond2)
       {
@@ -2101,7 +2101,7 @@ check0:
             if (!player->has_audio && player->fake_mode) {
               /*fine tune for fake mode*/
               uint64_t seg_id;
-              int32_t play_cur = _dvr_get_play_cur_time((DVR_PlaybackHandle_t)player, &seg_id);
+              int32_t play_cur = _dvr_get_play_cur_time((DVR_PlaybackHandle_t)player, &seg_id, 1);
 
               calc_speed_control(player, play_cur);
             }
@@ -3925,7 +3925,7 @@ static int _dvr_get_cur_time(DVR_PlaybackHandle_t handle) {
 // Get current playback time position of the ongoing segment.
 // Notice the return value may be negative. This is because previous segment's
 // data cached in demux buffer need to be considered.
-static int _dvr_get_play_cur_time(DVR_PlaybackHandle_t handle, uint64_t *id) {
+static int _dvr_get_play_cur_time(DVR_PlaybackHandle_t handle, uint64_t *id, int real) {
   //get cur time of segment
   DVR_Playback_t *player = (DVR_Playback_t *) handle;
   DVR_RETURN_IF_FALSE(player != NULL);
@@ -3945,14 +3945,14 @@ static int _dvr_get_play_cur_time(DVR_PlaybackHandle_t handle, uint64_t *id) {
 
   const DVR_Bool_t cond1 = (player->show_firstframe_nosync == 0);
   const DVR_Bool_t cond2 = (player->first_firstframe_event_received == DVR_FALSE);
-  if ( cond1 && cond2 ) {
+  if ( cond1 && cond2 && !real) {
     DVR_PB_INFO("In case of SWPL208580, keep the progress position unchanged");
     cur = (loff_t)player->first_start_time;
     cache = 0;
   }
 
   const DVR_Bool_t cond3 = (_dvr_time_getClock() - player->playback_start_time_ms < 1000);
-  if ( cond3 ) {
+  if ( cond3 && !real) {
     // In case of SWPL218524, keep the progress position stationary during the first 1000ms of playback
     cur = (loff_t)player->first_start_time;
     cache = 0;
@@ -3966,8 +3966,8 @@ static int _dvr_get_play_cur_time(DVR_PlaybackHandle_t handle, uint64_t *id) {
 
   DVR_PB_INFO("***get playback slider position within segment. segment_id [%lld],"
       " segment_slider_pos[%7lld ms] = segment_read_pos[%7lld ms] - tsplayer_cache_len[%5ld ms],"
-      " last id [%lld] pos [%lld]",
-      player->cur_segment_id,cur_time,cur,cache,player->last_send_time_id,pos);
+      " last id [%lld] pos [%lld], real[%d]",
+      player->cur_segment_id,cur_time,cur,cache,player->last_send_time_id,pos, real);
 
   return (cur_time <= INT_MAX) ? (int)cur_time : 0;
 }
@@ -4670,7 +4670,7 @@ static int _dvr_playback_get_status(DVR_PlaybackHandle_t handle,
   }
 
   p_status->time_end = _dvr_get_end_time(handle);
-  p_status->time_cur = _dvr_get_play_cur_time(handle, &segment_id);
+  p_status->time_cur = _dvr_get_play_cur_time(handle, &segment_id, 0);
 
   if (player->control_speed_enable == 1)
     calc_speed_control(player, p_status->time_cur);
