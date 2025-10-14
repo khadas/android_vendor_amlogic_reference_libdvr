@@ -24,6 +24,8 @@
 #define HEVC_NALU_IDR_W_RADL    19
 #define HEVC_NALU_IDR_N_LP      20
 #define HEVC_NALU_TRAIL_CRA     21
+#define HEVC_NALU_RSV_IRAP_VCL22 22
+#define HEVC_NALU_RSV_IRAP_VCL23 23
 #define HEVC_NALU_SPS           33
 #define HEVC_NALU_AUD           35
 
@@ -289,9 +291,10 @@ static void find_h264(uint8_t *data, size_t len, TS_Indexer_t *indexer, TSParser
   size_t pes_data_len = len;
   size_t nalu_len;
   uint8_t *p = NULL;
+  int left = 0;
 
   for (;;) {
-    int left = pes_data_len - (nalu - data);
+    left = pes_data_len - (nalu - data);
     if (left <= 5) {
       memcpy(&stream->PES.data[0], nalu, left);
       stream->PES.len = left;
@@ -371,7 +374,15 @@ static void find_h264(uint8_t *data, size_t len, TS_Indexer_t *indexer, TSParser
     nalu += nalu_len;
   }
 
-  stream->PES.len = 0;
+  if (left <= 0) {
+    stream->PES.len = 0;
+    return;
+  } else if (left > 4) {
+    left = 4;
+  }
+
+  memcpy(&stream->PES.data[0], &data[len - left], left);
+  stream->PES.len = left;
 }
 
 static void find_h265(uint8_t *data, int len, TS_Indexer_t *indexer, TSParser *stream)
@@ -379,9 +390,10 @@ static void find_h265(uint8_t *data, int len, TS_Indexer_t *indexer, TSParser *s
   uint8_t *nalu = data;
   size_t pes_data_len = len;
   size_t nalu_len;
+  int left = 0;
 
   while (nalu != NULL) {
-    int left = pes_data_len - (nalu - data);
+    left = pes_data_len - (nalu - data);
     if (left <= 4) {
       memcpy(&stream->PES.data[0], nalu, left);
       stream->PES.len = left;
@@ -398,33 +410,15 @@ static void find_h265(uint8_t *data, int len, TS_Indexer_t *indexer, TSParser *s
       //    nalu[3], nalu[4], nalu[5], nalu[6], nalu[7], nalu[8], nalu_type, stream->offset);
       switch (nalu_type) {
         case HEVC_NALU_BLA_W_LP:
-            //event.type = TS_INDEXER_EVENT_TYPE_HEVC_BLA_W_LP;
-            break;
-
         case HEVC_NALU_BLA_W_RADL:
-            //event.type = TS_INDEXER_EVENT_TYPE_HEVC_BLA_W_RADL;
-            break;
-
         case HEVC_NALU_BLA_N_LP:
-            //event.type = TS_INDEXER_EVENT_TYPE_HEVC_BLA_N_LP;
-            break;
-
         case HEVC_NALU_IDR_W_RADL:
-            //event.type = TS_INDEXER_EVENT_TYPE_HEVC_IDR_W_RADL;
-            indexer->pusi[indexer->pusi_cur_idx].flags |= TS_INDEXER_INDEX_IFRAME;
-            //DVR_INFO("HEVC I-frame found\n");
-            break;
-
         case HEVC_NALU_IDR_N_LP:
-            //event.type = TS_INDEXER_EVENT_TYPE_HEVC_IDR_N_LP;
-            indexer->pusi[indexer->pusi_cur_idx].flags |= TS_INDEXER_INDEX_IFRAME;
-            //DVR_INFO("HEVC IDR_N_LP frame found\n");
-            break;
-
         case HEVC_NALU_TRAIL_CRA:
-            //event.type = TS_INDEXER_EVENT_TYPE_HEVC_TRAIL_CRA;
+        case HEVC_NALU_RSV_IRAP_VCL22:
+        case HEVC_NALU_RSV_IRAP_VCL23:
             indexer->pusi[indexer->pusi_cur_idx].flags |= TS_INDEXER_INDEX_IFRAME;
-            //DVR_INFO("HEVC CRA frame found\n");
+            //DVR_INFO("HEVC key frame found, nalu type:%#x\n", nalu_type);
             break;
 
         case HEVC_NALU_SPS:
@@ -444,7 +438,15 @@ static void find_h265(uint8_t *data, int len, TS_Indexer_t *indexer, TSParser *s
     nalu += nalu_len;
   }
 
-  stream->PES.len = 0;
+  if (left <= 0) {
+    stream->PES.len = 0;
+    return;
+  } else if (left > 4) {
+    left = 4;
+  }
+
+  memcpy(&stream->PES.data[0], &data[len - left], left);
+  stream->PES.len = left;
 }
 
 /*Parse the PES packet*/
