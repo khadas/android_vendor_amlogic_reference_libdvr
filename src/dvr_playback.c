@@ -2559,6 +2559,12 @@ int dvr_playback_start(DVR_PlaybackHandle_t handle, DVR_PlaybackFlag_t flag) {
             AmTsPlayer_setParams(player->handle, AM_TSPLAYER_KEY_AUDIO_PRESENTATION_ID, &player->audio_presentation_id);
           }
           AmTsPlayer_startAudioDecoding(player->handle);
+          DVR_Bool_t cond1 = (player->play_flag&DVR_PLAYBACK_STARTED_PAUSEDLIVE);
+          DVR_Bool_t cond2 = !VALID_PID(video_params.pid);
+          if (cond1 && cond2) { // In case of audio only timeshift, mute audio at initial stage
+            DVR_PB_INFO("Audio is muted here to address SWPL-235036");
+            AmTsPlayer_setAudioMute(player->handle,1,1);
+          }
         }
       }
       player->cmd.state = DVR_PLAYBACK_STATE_START;
