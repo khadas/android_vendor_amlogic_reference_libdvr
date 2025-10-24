@@ -989,6 +989,7 @@ static int wrapper_removePlaybackSegment(DVR_WrapperCtx_t *ctx, DVR_RecordSegmen
 
   list_for_each_entry_safe_reverse(p_seg, p_seg_tmp, &ctx->segments, head) {
     if (p_seg->seg_info.id == seg_info->id) {
+      int new_beginning = 0;
 
       if (ctx->current_segment_id == seg_info->id) {
         DVR_WrapperPlaybackSegmentInfo_t *next_seg;
@@ -1000,6 +1001,8 @@ static int wrapper_removePlaybackSegment(DVR_WrapperCtx_t *ctx, DVR_RecordSegmen
             off_set = 10 * 1000;
         error = dvr_playback_seek(ctx->playback.player, next_seg->seg_info.id, off_set);
         DVR_WRAPPER_INFO("timeshift, playback(sn:%ld), seek(seg:%llu 0) from new start (%d)\n", ctx->sn, next_seg->seg_info.id, error);
+
+        new_beginning = 1;
 
         /*
         if (ctx->playback.speed != 100.0f) {
@@ -1027,6 +1030,23 @@ static int wrapper_removePlaybackSegment(DVR_WrapperCtx_t *ctx, DVR_RecordSegmen
       DVR_WRAPPER_INFO("timeshift, remove playback(sn:%ld) segment(%lld) ..obs(%d).\n", ctx->sn, seg_info->id, ctx->playback.obsolete.time);
       dvr_playback_set_obsolete(ctx->playback.player, ctx->playback.obsolete.time);
       free(p_seg);
+
+      /*notify the REACHED_BEGIN*/
+      if (new_beginning) {
+        DVR_PlaybackStatus_t play_status;
+        DVR_WrapperPlaybackStatus_t s;
+
+        memset((void*)&play_status,0,sizeof(DVR_PlaybackStatus_t));
+        dvr_playback_get_status(ctx->playback.player, &play_status);
+
+        ctx->playback.seg_status = play_status;
+        process_generatePlaybackStatus(ctx, &s);
+
+        DVR_WRAPPER_INFO("timeshift, notify REACHED_BEGIN (sn:%ld) state/cur/full/obsolete(%d/%ld/%ld/%ld)",
+          ctx->sn, s.state, s.info_cur.time, s.info_full.time, s.info_obsolete.time);
+        ctx->playback.event_fn(DVR_PLAYBACK_EVENT_REACHED_BEGIN, &s, ctx->playback.event_userdata);
+      }
+
       break;
     }
   }
