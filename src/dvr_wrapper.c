@@ -166,6 +166,9 @@ typedef struct {
 
       DVR_WrapperInfo_t               obsolete;             /**<data obsolete due to the max limit*/
       time_t                          timeshift_crtime;
+
+      int                             stopped;               /**<-1:invalid*/
+      DVR_WrapperInfo_t               last_info;             /**<valid only if (stopped == 1). snap-info for stopped recording, except current seg*/
     } record;
 
     struct {
@@ -1259,6 +1262,8 @@ int dvr_wrapper_open_record (DVR_WrapperRecord_t *rec, DVR_WrapperRecordOpenPara
 
   ctx->record.param_open = *params;
 
+  ctx->record.stopped = -1;
+
   wrapper_mutex_unlock(&ctx->wrapper_lock);
 
   *rec = (DVR_WrapperRecord_t)ctx->sn;
@@ -1375,6 +1380,8 @@ int dvr_wrapper_start_record (DVR_WrapperRecord_t rec, DVR_WrapperRecordStartPar
     wrapper_addRecordSegment(ctx, &new_seg_info);
   }
 
+  ctx->record.stopped = 0;
+
   DVR_WRAPPER_INFO("record(sn:%ld) started = (%d)\n", ctx->sn, error);
 
   wrapper_mutex_unlock(&ctx->wrapper_lock);
@@ -1401,7 +1408,29 @@ int dvr_wrapper_stop_record (DVR_WrapperRecord_t rec)
   error = dvr_record_stop_segment(ctx->record.recorder, &seg_info);
   wrapper_updateRecordSegment(ctx, &seg_info, U_ALL);
 
+  /*snap the last info for further status generation,
+    due to the release of segments in next step.
+    the upper may restart or get status after recording stopped,
+    as the recording is "stopped", not closed.*/
+  {
+    DVR_WrapperRecordSegmentInfo_t *p_seg;
+    ctx->record.last_info.time = 0;
+    ctx->record.last_info.size = 0;
+    ctx->record.last_info.pkts = 0;
+    // coverity[self_assign]
+    list_for_each_entry_reverse(p_seg, &ctx->segments, head) {
+      if (p_seg->info.id != seg_info.id) {
+        ctx->record.last_info.time += p_seg->info.duration;
+        ctx->record.last_info.size += p_seg->info.size;
+        ctx->record.last_info.pkts += p_seg->info.nb_packets;
+      }
+    }
+  }
+
   ctx_freeSegments(ctx);
+
+  if (ctx->record.stopped == 0)
+    ctx->record.stopped = 1;
 
   DVR_WRAPPER_INFO("record(sn:%ld) stopped = (%d)\n", ctx->sn, error);
   wrapper_mutex_unlock(&ctx->wrapper_lock);
@@ -2967,6 +2996,12 @@ static int process_generateRecordStatus(DVR_WrapperCtx_t *ctx, DVR_WrapperRecord
     }
   }
 
+  if (ctx->record.stopped == 1 && list_empty(&ctx->segments)) {
+    //recording stopped and seg list released also,
+    //get from the last info snap.
+    ctx->record.status.info = ctx->record.last_info;
+  }
+
   ctx->record.status.info_obsolete = ctx->record.obsolete;
 
   wrapper_updateRecordSegment(ctx, &ctx->record.seg_status.info, U_ALL);
@@ -3006,7 +3041,7 @@ static int process_handleRecordEvent(DVR_WrapperEventCtx_t *evt, DVR_WrapperCtx_
         {
           ctx->record.seg_status = evt->record.status;
 
-          status.state = evt->record.status.state;
+          process_generateRecordStatus(ctx, &status);
           process_notifyRecord(ctx, evt->record.event, &status);
           wrapper_saveRecordStatistics(ctx->record.param_open.location, &status);
         } break;
