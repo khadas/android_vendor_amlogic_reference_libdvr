@@ -58,9 +58,7 @@ typedef struct {
 extern ssize_t record_device_read_ext(Record_DeviceHandle_t handle, size_t *buf, size_t *len);
 
 static DVR_RecordContext_t record_ctx[MAX_DVR_RECORD_SESSION_COUNT] = {
-  {
-    .state = DVR_RECORD_STATE_CLOSED
-  },
+  [0 ... (MAX_DVR_RECORD_SESSION_COUNT - 1)] =
   {
     .state = DVR_RECORD_STATE_CLOSED
   }
