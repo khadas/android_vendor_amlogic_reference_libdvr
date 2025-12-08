@@ -32,6 +32,7 @@ static int (*sects_parse)(size_t, void*, void*, size_t);
 static void* (*sects_malloc)(size_t, size_t);
 static int (*sects_free)(size_t, void*);
 static size_t (*sects_map2inj)(size_t, size_t, size_t);
+static size_t (*sects_set_scb)(size_t, size_t);
 
 static int g_no_init;
 
@@ -160,6 +161,7 @@ static int dvr_ts_indexer_deinit_rb(dvr_indexer_t *indexer)
     sects_malloc = NULL;\
     sects_free = NULL;\
     sects_map2inj = NULL;\
+    sects_set_scb = NULL;\
   } while(0)
 
 static int load_api(dvr_indexer_t *indexer, int sec_mode, int no_init)
@@ -181,6 +183,7 @@ static int load_api(dvr_indexer_t *indexer, int sec_mode, int no_init)
         sects_malloc = dlsym(dl, "SECTS_AllocSecureBuffer");
         sects_free = dlsym(dl, "SECTS_FreeSecureBuffer");
         sects_map2inj = dlsym(dl, "SECTS_Map2InjBuff");
+        sects_set_scb = dlsym(dl, "SECTS_SetSCB");
         if (sects_init && sects_deinit && sects_open && sects_close
               && sects_set_video && sects_parse && sects_malloc && sects_free && sects_map2inj) {
           if (!no_init)
@@ -314,3 +317,29 @@ size_t dvr_indexer_map2inj(dvr_indexer_t *indexer, size_t sec_buf, size_t len)
   return sec_buf;
 }
 
+int dvr_indexer_set(dvr_indexer_t *indexer, int cmd, void *data, size_t size)
+{
+  if (!indexer || indexer->magic != DVR_INDEXER_MAGIC)
+    return -1;
+
+  int ret = 0;
+
+  switch (cmd) {
+    case DVR_INDEXER_CMD_ENC_SCB: {
+      dvr_indexer_scb_t *scb = (dvr_indexer_scb_t *)data;
+
+      if (indexer->sec_mode) {
+        if (sects_set_scb && indexer->ts_indexer != -1)
+          ret = sects_set_scb(indexer->ts_indexer, scb->scb);
+      } else {
+        //ret = ts_indexer_set_scb((TS_Indexer_t *)indexer->ts_indexer, scb);
+      }
+      } break;
+
+    default:
+      ret = -1;
+      break;
+  }
+
+  return ret;
+}

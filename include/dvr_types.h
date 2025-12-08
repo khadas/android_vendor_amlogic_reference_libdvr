@@ -176,7 +176,7 @@ typedef enum {
 
 /**Stream's PID.*/
 typedef struct {
-  DVR_StreamType_t type;   /**< Stream type. [31:24]STREAM_TYPE [23]SCRAMBLED [22:0]FORMAT*/
+  DVR_StreamType_t type;   /**< Stream type. [31:24]STREAM_TYPE [23]SCRAMBLED [22]ENCRYPT [21:8]Reserved [7:0]FORMAT*/
   DVR_Pid_t        pid;    /**< PID.*/
 } DVR_StreamPid_t;
 

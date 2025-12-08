@@ -30,6 +30,7 @@ typedef struct DVR_CryptoParams_s {
   DVR_Buffer_t     input_buffer;                    /**< Input data buffer.*/
   DVR_Buffer_t     output_buffer;                   /**< Output data buffer.*/
   size_t           output_size;                     /**< Output data size in bytes.*/
+  int              new_position;                    /**< Notify of processing starting from new position.*/
 } DVR_CryptoParams_t;
 
 /**Crypto function.*/

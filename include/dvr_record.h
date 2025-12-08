@@ -73,7 +73,11 @@ typedef enum {
   DVR_RECORD_EVENT_WRITE_ERROR       = 0x9001,         /**< Signal the current crypto status*/
 } DVR_RecordEvent_t;
 
+/***\brief Change the SCB of the stream to encrypt*/
+#define DVR_RECORD_CMD_ENC_CHANGE_SCB     0x1002
+
 /**\brief DVR crypto period information*/
+
 typedef struct
 {
   DVR_Bool_t              transition;     /**< DVR_TRUE is transition, DVR_FALSE is not transition. At the start of a recording this shall be set to DVR_TRUE*/

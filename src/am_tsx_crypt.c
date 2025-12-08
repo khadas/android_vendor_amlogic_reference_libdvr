@@ -32,7 +32,7 @@ typedef struct {
 static int bypass_crypt(DVR_StreamType_t type)
 {
   #define _TYPE(_t) ((_t) >> 24 & 0xFF)
-  #define _FMT(_t)  ((_t) & 0x7FFFFF)
+  #define _FMT(_t)  ((_t) & 0xFF)
   #define _SC(_t)   ((_t) >> 23 & 0x1)
 
   switch (_TYPE(type)) {

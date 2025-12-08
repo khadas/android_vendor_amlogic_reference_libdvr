@@ -12,6 +12,7 @@
 #include "dvr_record.h"
 #include "dvr_types.h"
 #include "ts_indexer.h"
+#include "dvr_indexer.h"
 #include "bitstrm.h"
 
 #define TS_PKT_SIZE (188)

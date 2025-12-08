@@ -282,6 +282,29 @@ static void prepare_out_buffer(DVR_RecordContext_t *p_ctx, dvr_io_t *io)
   }
 }
 
+static void prepare_in_buffer_for_scb(DVR_RecordContext_t *p_ctx, dvr_io_t *io)
+{
+  //take care of the FTA data only
+  if (io->in_type)
+    return;
+
+  if (!p_ctx->enc_scb_valid)
+    return;
+
+  static uint8_t scb_map[4] = {0, 0, 0x80, 0xC0};
+
+  int scb = p_ctx->enc_scb & 0x3;
+  uint8_t *ptr = (uint8_t *)io->in;
+  int pkts = io->in_size / 188;
+
+  int i;
+  for (i = 0; i< pkts; i++) {
+    ptr[3] &= 0x3F;
+    ptr[3] |= scb_map[scb];
+    ptr += 188;
+  }
+}
+
 void dvr_indexer_record_cleanup(DVR_RecordContext_t *p_ctx)
 {
   if (p_ctx->out_buf_size) {
@@ -300,6 +323,8 @@ static int dvr_indexer_record_encrypt_data(DVR_RecordContext_t *p_ctx, dvr_io_t 
     /*external encryption*/
 
     prepare_out_buffer(p_ctx, io);
+
+    prepare_in_buffer_for_scb(p_ctx, io);
 
     if (p_ctx->flags & DVR_RECORD_FLAG_EXT_TSEENC) {
       /*
@@ -1147,7 +1172,7 @@ int dvr_indexer_record_find_pid(DVR_RecordContext_t *p_ctx, DVR_RecordSegmentSta
   //find the 1st video track, or audio track if no video.
   for (i = 0; (i < segment->nb_pids) && (index_type != DVR_STREAM_TYPE_VIDEO); i++) {
     #define _TYPE(_t) ((_t) >> 24 & 0xFF)
-    #define _FMT(_t)  ((_t) & 0x7FFFFF)
+    #define _FMT(_t)  ((_t) & 0xFF)
     #define _SC(_t)   ((_t) >> 23 & 0x1)
 
     int type = _TYPE(segment->pids[i].type);

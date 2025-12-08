@@ -75,6 +75,14 @@ size_t dvr_indexer_map2inj(dvr_indexer_t *indexer, size_t sec_buf, size_t len);
 #define dvr_indexer_pid(_p_indexer) (_p_indexer->pid)
 #define dvr_indexer_fmt(_p_indexer) (_p_indexer->fmt)
 
+#define DVR_INDEXER_CMD_ENC_SCB 0x1
+typedef struct {
+  int          scb;
+  uint16_t     pids[DVR_MAX_RECORD_PIDS_COUNT];
+} dvr_indexer_scb_t;
+
+int dvr_indexer_set(dvr_indexer_t *indexer, int cmd, void *data, size_t size);
+
 #ifdef __cplusplus
 }
 #endif

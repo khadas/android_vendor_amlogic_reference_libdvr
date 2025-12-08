@@ -85,7 +85,7 @@ typedef struct {
   size_t                          secbuf_size;                          /**< DVR record secure buffer length*/
   DVR_Bool_t                      discard_coming_data;                  /**< Whether to discard subsequent recording data due to exceeding total size limit too much.*/
   Segment_Ops_t                   segment_ops;
-  struct list_head                segment_ctrls;
+  struct list_head                rec_ctrls;
 
   dvr_indexer_t                   *indexer;
   int                             indexer_pid;
@@ -125,6 +125,9 @@ typedef struct {
   struct timespec                 last_rec_end_ts;
 
   int                             stop_nolost;                          /**< Used to check if next_segment() or stop_segment()*/
+
+  int                             enc_scb_valid;
+  int                             enc_scb;
 } DVR_RecordContext_t;
 
 

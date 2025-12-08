@@ -114,6 +114,54 @@ static int record_set_segment_ops(DVR_RecordContext_t *p_ctx, int flags)
   return DVR_SUCCESS;
 }
 
+static int dvr_record_control(DVR_RecordContext_t *p_ctx, int cmd, void *data, size_t size)
+{
+  DVR_RETURN_IF_FALSE(p_ctx);
+
+  switch (cmd) {
+    case DVR_RECORD_CMD_ENC_CHANGE_SCB:
+      DVR_RETURN_IF_FALSE(data != NULL);
+      p_ctx->enc_scb = *(int*)data;
+      p_ctx->enc_scb_valid = 1;
+      DVR_INFO("enc_change_scb: %x", p_ctx->enc_scb);
+      return dvr_indexer_set(p_ctx->indexer, cmd, data, size);
+    break;
+
+    default:
+      return DVR_SUCCESS;
+  }
+  return DVR_SUCCESS;
+}
+
+static int run_rec_cmds_range(DVR_RecordContext_t *p_ctx, int range)
+{
+  int ret = DVR_SUCCESS;
+
+  SEG_CALL_INIT(&p_ctx->segment_ops);
+
+  DVR_Control_t *pc;
+  list_for_each_entry(pc, &p_ctx->rec_ctrls, head) {
+    if (pc->cmd & range) {
+      switch (pc->cmd) {
+        case SEGMENT_DATAOUT_CMD_SET_CALLBACK:
+          if (SEG_CALL_IS_VALID(ioctl)) {
+            // coverity[self_assign]
+            SEG_CALL_RET(ioctl, (p_ctx->segment_handle, pc->cmd, pc->data, pc->size), ret);
+            DVR_RETURN_IF_FALSE(ret == DVR_SUCCESS);
+          }
+          break;
+        case DVR_RECORD_CMD_ENC_CHANGE_SCB:
+          ret = dvr_record_control(p_ctx, pc->cmd, pc->data, pc->size);
+          DVR_RETURN_IF_FALSE(ret == DVR_SUCCESS);
+          break;
+        default:
+          break;
+      }
+    }
+  }
+  return ret;
+}
+
 static int record_is_valid_pid(DVR_RecordContext_t *p_ctx, int pid)
 {
   int i;
@@ -835,7 +883,7 @@ int dvr_record_open(DVR_RecordHandle_t *p_handle, DVR_RecordOpenParams_t *params
   DVR_INFO("%s, block_size:%#x is_new:%d", __func__, p_ctx->block_size, p_ctx->is_new_dmx);
 
   record_set_segment_ops(p_ctx, params->flags);
-  INIT_LIST_HEAD(&p_ctx->segment_ctrls);
+  INIT_LIST_HEAD(&p_ctx->rec_ctrls);
 
   p_ctx->flags = params->flags;
   p_ctx->dmx2_dev_id = params->fta_dmx_dev_id;
@@ -919,9 +967,9 @@ int dvr_record_close(DVR_RecordHandle_t handle)
     ret = dvr_tsx_crypt_close(&p_ctx->tse_crypt);
   }
 
-  if (!list_empty(&p_ctx->segment_ctrls)) {
+  if (!list_empty(&p_ctx->rec_ctrls)) {
     DVR_Control_t *pc, *pc_tmp;
-    list_for_each_entry_safe(pc, pc_tmp, &p_ctx->segment_ctrls, head) {
+    list_for_each_entry_safe(pc, pc_tmp, &p_ctx->rec_ctrls, head) {
       list_del(&pc->head);
       if (pc->data)
         free(pc->data);
@@ -1072,14 +1120,7 @@ int dvr_record_start_segment(DVR_RecordHandle_t handle, DVR_RecordStartParams_t 
     SEG_CALL_RET(open, (&open_params, &p_ctx->segment_handle), ret);
     DVR_RETURN_IF_FALSE(ret == DVR_SUCCESS);
 
-    if (SEG_CALL_IS_VALID(ioctl)) {
-      DVR_Control_t *pc;
-      list_for_each_entry(pc, &p_ctx->segment_ctrls, head) {
-        // coverity[self_assign]
-        SEG_CALL_RET(ioctl, (p_ctx->segment_handle, pc->cmd, pc->data, pc->size), ret);
-        DVR_RETURN_IF_FALSE(ret == DVR_SUCCESS);
-      }
-    }
+    run_rec_cmds_range(p_ctx, SEGMENT_DATAOUT_CMD_SET_CALLBACK);
   }
 
   /*process params*/
@@ -1096,7 +1137,7 @@ int dvr_record_start_segment(DVR_RecordHandle_t handle, DVR_RecordStartParams_t 
 
 
   #define _TYPE(_t) ((_t) >> 24 & 0xFF)
-  #define _FMT(_t)  ((_t) & 0x7FFFFF)
+  #define _FMT(_t)  ((_t) & 0xFF)
   #define _SC(_t)   ((_t) >> 23 & 0x1)
 
   if (!p_ctx->is_vod) {
@@ -1216,6 +1257,8 @@ int dvr_record_start_segment(DVR_RecordHandle_t handle, DVR_RecordStartParams_t 
       ret = start_indexer(p_ctx, pid, fmt, sc,
           (p_ctx->flags & DVR_RECORD_FLAG_INDEXED_IDR_ONLY)? 1 : 0);
       DVR_RETURN_IF_FALSE(ret == DVR_SUCCESS);
+
+      run_rec_cmds_range(p_ctx, DVR_RECORD_CMD_ENC_CHANGE_SCB);
     }
   }
 
@@ -1323,7 +1366,7 @@ int dvr_record_next_segment(DVR_RecordHandle_t handle, DVR_RecordStartParams_t *
 
     if (SEG_CALL_IS_VALID(ioctl)) {
       DVR_Control_t *pc;
-      list_for_each_entry(pc, &p_ctx->segment_ctrls, head) {
+      list_for_each_entry(pc, &p_ctx->rec_ctrls, head) {
         DVR_INFO("%s, replay ctrl[cmd:%d]", __func__, pc->cmd);
         // coverity[self_assign]
         SEG_CALL_RET(ioctl, (p_ctx->segment_handle, pc->cmd, pc->data, pc->size), ret);
@@ -1395,6 +1438,8 @@ int dvr_record_next_segment(DVR_RecordHandle_t handle, DVR_RecordStartParams_t *
         ret = start_indexer(p_ctx, pid, fmt, sc,
             (p_ctx->flags & DVR_RECORD_FLAG_INDEXED_IDR_ONLY)? 1 : 0);
         DVR_RETURN_IF_FALSE(ret == DVR_SUCCESS);
+
+        run_rec_cmds_range(p_ctx, DVR_RECORD_CMD_ENC_CHANGE_SCB);
 
         if (p_ctx->last_bctx) {
           DVR_INFO("free bctx(%p)", p_ctx->last_bctx);
@@ -1721,7 +1766,7 @@ int dvr_record_ioctl(DVR_RecordHandle_t handle, unsigned int cmd, void *data, si
         }
       }
       if (ctrl) {
-        list_add_tail(&ctrl->head, &p_ctx->segment_ctrls);
+        list_add_tail(&ctrl->head, &p_ctx->rec_ctrls);
         DVR_INFO("%s, save ctrl[cmd:%d]", __func__, ctrl->cmd);
         ret = DVR_SUCCESS;
       }
