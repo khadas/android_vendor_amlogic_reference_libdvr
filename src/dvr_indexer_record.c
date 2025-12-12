@@ -282,6 +282,19 @@ static void prepare_out_buffer(DVR_RecordContext_t *p_ctx, dvr_io_t *io)
   }
 }
 
+#define _ENC(_t)   ((_t) >> 22 & 0x1)
+static int is_enc(DVR_RecordContext_t *p_ctx, uint16_t pid)
+{
+  DVR_RecordSegmentStartParams_t *segment = &p_ctx->segment_params;
+
+  for (int i = 0; i < segment->nb_pids; i++) {
+    if (segment->pids[i].pid == pid)
+      return _ENC(segment->pids[i].type);
+  }
+
+  return 0;
+}
+
 static void prepare_in_buffer_for_scb(DVR_RecordContext_t *p_ctx, dvr_io_t *io)
 {
   //take care of the FTA data only
@@ -298,7 +311,12 @@ static void prepare_in_buffer_for_scb(DVR_RecordContext_t *p_ctx, dvr_io_t *io)
   int pkts = io->in_size / 188;
 
   int i;
+  uint16_t pid;
   for (i = 0; i< pkts; i++) {
+    pid = ((ptr[1] & 0x1f) << 8) | ptr[2];
+    if (!is_enc(p_ctx, pid))
+      continue;
+
     ptr[3] &= 0x3F;
     ptr[3] |= scb_map[scb];
     ptr += 188;

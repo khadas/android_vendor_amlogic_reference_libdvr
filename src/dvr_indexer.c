@@ -326,13 +326,13 @@ int dvr_indexer_set(dvr_indexer_t *indexer, int cmd, void *data, size_t size)
 
   switch (cmd) {
     case DVR_INDEXER_CMD_ENC_SCB: {
-      dvr_indexer_scb_t *scb = (dvr_indexer_scb_t *)data;
+      int scb = *(int *)data;
 
       if (indexer->sec_mode) {
         if (sects_set_scb && indexer->ts_indexer != -1)
-          ret = sects_set_scb(indexer->ts_indexer, scb->scb);
+          ret = sects_set_scb(indexer->ts_indexer, scb);
       } else {
-        //ret = ts_indexer_set_scb((TS_Indexer_t *)indexer->ts_indexer, scb);
+        // Handled in prepare_in_buffer_for_scb function
       }
       } break;
 

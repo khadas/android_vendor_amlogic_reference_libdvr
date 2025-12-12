@@ -139,7 +139,7 @@ static void* load_secdmx_api(int indexer_mode)
   SECTS_OpenSession_Ptr = dlsym(handle, "SECTS_OpenSession");
   SECTS_CloseSession_Ptr = dlsym(handle, "SECTS_CloseSession");
   SECTS_AllocSecureBuffer_Ptr = dlsym(handle, "SECTS_AllocSecureBuffer");
-  SECTS_FreeSecureBuffer_Ptr = dlsym(handle, "SECTS_AllocSecureBuffer");
+  SECTS_FreeSecureBuffer_Ptr = dlsym(handle, "SECTS_FreeSecureBuffer");
 
   return handle;
 }

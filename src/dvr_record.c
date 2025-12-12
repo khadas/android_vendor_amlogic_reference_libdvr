@@ -124,7 +124,7 @@ static int dvr_record_control(DVR_RecordContext_t *p_ctx, int cmd, void *data, s
       p_ctx->enc_scb = *(int*)data;
       p_ctx->enc_scb_valid = 1;
       DVR_INFO("enc_change_scb: %x", p_ctx->enc_scb);
-      return dvr_indexer_set(p_ctx->indexer, cmd, data, size);
+      return dvr_indexer_set(p_ctx->indexer, DVR_INDEXER_CMD_ENC_SCB, data, size);
     break;
 
     default:
@@ -151,7 +151,7 @@ static int run_rec_cmds_range(DVR_RecordContext_t *p_ctx, int range)
           }
           break;
         case DVR_RECORD_CMD_ENC_CHANGE_SCB:
-          ret = dvr_record_control(p_ctx, pc->cmd, pc->data, pc->size);
+          ret = dvr_record_control(p_ctx, DVR_RECORD_CMD_ENC_CHANGE_SCB, pc->data, pc->size);
           DVR_RETURN_IF_FALSE(ret == DVR_SUCCESS);
           break;
         default:
@@ -885,6 +885,7 @@ int dvr_record_open(DVR_RecordHandle_t *p_handle, DVR_RecordOpenParams_t *params
   record_set_segment_ops(p_ctx, params->flags);
   INIT_LIST_HEAD(&p_ctx->rec_ctrls);
 
+
   p_ctx->flags = params->flags;
   p_ctx->dmx2_dev_id = params->fta_dmx_dev_id;
 
@@ -1364,15 +1365,7 @@ int dvr_record_next_segment(DVR_RecordHandle_t handle, DVR_RecordStartParams_t *
     SEG_CALL_RET(open, (&open_params, &p_ctx->segment_handle), ret);
     DVR_RETURN_IF_FALSE(ret == DVR_SUCCESS);
 
-    if (SEG_CALL_IS_VALID(ioctl)) {
-      DVR_Control_t *pc;
-      list_for_each_entry(pc, &p_ctx->rec_ctrls, head) {
-        DVR_INFO("%s, replay ctrl[cmd:%d]", __func__, pc->cmd);
-        // coverity[self_assign]
-        SEG_CALL_RET(ioctl, (p_ctx->segment_handle, pc->cmd, pc->data, pc->size), ret);
-        DVR_RETURN_IF_FALSE(ret == DVR_SUCCESS);
-      }
-    }
+    run_rec_cmds_range(p_ctx, SEGMENT_DATAOUT_CMD_SET_CALLBACK);
   }
 
   /*process params*/
@@ -1731,7 +1724,7 @@ int dvr_record_discard_coming_data(DVR_RecordHandle_t handle, DVR_Bool_t discard
 int dvr_record_ioctl(DVR_RecordHandle_t handle, unsigned int cmd, void *data, size_t size)
 {
   DVR_RecordContext_t *p_ctx;
-  int ret = DVR_FAILURE;
+  int ret = DVR_SUCCESS;
   int i;
 
   p_ctx = (DVR_RecordContext_t *)handle;
@@ -1748,30 +1741,52 @@ int dvr_record_ioctl(DVR_RecordHandle_t handle, unsigned int cmd, void *data, si
       // coverity[self_assign]
       SEG_CALL_RET(ioctl, (p_ctx->segment_handle, cmd, data, size), ret);
     }
+  }
 
-    {
-      DVR_Control_t *ctrl = (DVR_Control_t *)calloc(1, sizeof(DVR_Control_t));
-      if (ctrl) {
-        ctrl->cmd = cmd;
-        if (size) {
-          void *pdata = malloc(size);
-          if (pdata) {
-            memcpy(pdata, data, size);
-            ctrl->data = pdata;
-            ctrl->size = size;
-          } else {
-            free(ctrl);
-            ctrl = NULL;
-          }
-        }
+  int exists = 0;
+  /* Indexer will use rec_ctrls instead of segment_ctrl. */
+  if (cmd == DVR_RECORD_CMD_ENC_CHANGE_SCB) {
+
+    DVR_Control_t *pc;
+    list_for_each_entry(pc, &p_ctx->rec_ctrls, head) {
+      if (pc->cmd & DVR_RECORD_CMD_ENC_CHANGE_SCB) {
+        memcpy(pc->data, data, size);
+        pc->size = size;
+        exists = 1;
+        break;
       }
-      if (ctrl) {
-        list_add_tail(&ctrl->head, &p_ctx->rec_ctrls);
-        DVR_INFO("%s, save ctrl[cmd:%d]", __func__, ctrl->cmd);
-        ret = DVR_SUCCESS;
-      }
+    }
+
+    if (exists) {
+        memcpy(pc->data, data, size);
+        pc->size = size;
+        DVR_INFO("%s, save ctrl[DVR_RECORD_CMD_ENC_CHANGE_SCB]: %d", __func__, * ((int*)data));
+        run_rec_cmds_range(p_ctx, DVR_RECORD_CMD_ENC_CHANGE_SCB);
     }
   }
 
+
+  if ((cmd == DVR_RECORD_CMD_ENC_CHANGE_SCB && !exists) || cmd != DVR_RECORD_CMD_ENC_CHANGE_SCB) {
+    DVR_Control_t *ctrl = (DVR_Control_t *)calloc(1, sizeof(DVR_Control_t));
+    if (ctrl) {
+      ctrl->cmd = cmd;
+      if (size) {
+        void *pdata = malloc(size);
+        if (pdata) {
+          memcpy(pdata, data, size);
+          ctrl->data = pdata;
+          ctrl->size = size;
+        } else {
+          free(ctrl);
+          ctrl = NULL;
+        }
+      }
+    }
+    if (ctrl) {
+      list_add_tail(&ctrl->head, &p_ctx->rec_ctrls);
+      DVR_INFO("%s, save ctrl[cmd:%d]", __func__, ctrl->cmd);
+      ret = DVR_SUCCESS;
+    }
+  }
   return ret;
 }
