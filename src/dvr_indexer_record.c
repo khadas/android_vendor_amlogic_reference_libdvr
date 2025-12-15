@@ -39,8 +39,10 @@
 #define SEG_CALL_IS_VALID(_name) (!!ops->segment_##_name)
 
 
-#define recorder_running(_r_ctx)\
-  ((_r_ctx)->state == DVR_RECORD_STATE_STARTED/* || (_r_ctx)->state == DVR_RECORD_STATE_PAUSE*/)
+#define recorder_running_nolost(_r_ctx)\
+  ((_r_ctx)->state == DVR_RECORD_STATE_STARTED\
+    || (_r_ctx)->stop_nolost == 1\
+    /* || (_r_ctx)->state == DVR_RECORD_STATE_PAUSE*/)
 
 
 
@@ -655,7 +657,7 @@ static int dvr_indexer_record_save_indexed_data_blocked(DVR_RecordContext_t *p_c
   while ((size = block_write(p_ctx, io, sctx, bctx)) > 0) {
     saved_size += size;
 
-    if (!recorder_running(p_ctx))
+    if (!recorder_running_nolost(p_ctx))
       break;
   }
 
@@ -960,7 +962,7 @@ static int dvr_indexer_record_save_indexed_data(DVR_RecordContext_t *p_ctx, dvr_
   while ((pusi = dvr_indexer_get_pusi(p_ctx, &buf, &buf2))) {
 
     //check to exit, may cost too much time to finish the loop
-    if (!recorder_running(p_ctx))
+    if (!recorder_running_nolost(p_ctx))
       break;
 
     //As the CAS(vmx blk) may care about the addr alignment, do NOT drop any data.

@@ -123,6 +123,8 @@ typedef struct {
   int                             last_rec_end_valid;
   int                             last_rec_end_ts_valid;
   struct timespec                 last_rec_end_ts;
+
+  int                             stop_nolost;                          /**< Used to check if next_segment() or stop_segment()*/
 } DVR_RecordContext_t;
 
 

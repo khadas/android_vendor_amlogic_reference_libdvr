@@ -1268,6 +1268,7 @@ int dvr_record_next_segment(DVR_RecordHandle_t handle, DVR_RecordStartParams_t *
   //ret = record_device_stop(p_ctx->dev_handle);
   //DVR_RETURN_IF_FALSE(ret == DVR_SUCCESS);
 
+  p_ctx->stop_nolost = 1;
   p_ctx->state = DVR_RECORD_STATE_STOPPED;
 
   pthread_join(p_ctx->thread, NULL);
@@ -1436,6 +1437,7 @@ int dvr_record_stop_segment(DVR_RecordHandle_t handle, DVR_RecordSegmentInfo_t *
 
   SEG_CALL_INIT(&p_ctx->segment_ops);
 
+  p_ctx->stop_nolost = 0;
   p_ctx->state = DVR_RECORD_STATE_STOPPED;
   if (p_ctx->is_vod) {
     p_ctx->segment_info.duration = 10*1000; //debug, should delete it
