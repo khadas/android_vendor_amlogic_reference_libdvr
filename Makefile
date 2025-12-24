@@ -1,6 +1,6 @@
-OUTPUT_FILES := libamdvr.so am_fend_test am_dmx_test dvr_wrapper_test
+OUTPUT_FILES := libamdvr.so am_fend_test am_dmx_test dvr_wrapper_test dummy_fe_server
 
-CFLAGS  := -Wall -O2 -fPIC -Iinclude
+CFLAGS  := -Wall -O2 -fPIC -Iinclude -DHAVE_EXPAT_CONFIG_H -UWIN32_LEAN_AND_MEAN
 LDFLAGS := -L$(TARGET_DIR)/usr/lib -lmediahal_tsplayer -laudio_client -llog -lpthread -ldl
 OUT_DIR ?= .
 
@@ -51,6 +51,19 @@ DVR_WRAPPER_TEST_SRCS := \
 	test/dvr_wrapper_test/dvr_wrapper_test.c
 DVR_WRAPPER_TEST_OBJS := $(patsubst %.c,$(OUT_DIR)/%.o,$(DVR_WRAPPER_TEST_SRCS))
 
+DUMMY_FE_SERVER_INCLUDE_DIRS := \
+	./dummy_fe \
+	./dummy_fe/libcJSON
+
+CFLAGS += $(addprefix -I, $(DUMMY_FE_SERVER_INCLUDE_DIRS))
+
+DUMMY_FE_SERVER_SRCS := \
+	dummy_fe/dummy_fe_server.c \
+	dummy_fe/libcJSON/cJSON.c \
+	dummy_fe/libexpat/xmlparse.c \
+	dummy_fe/libexpat/xmltok.c \
+	dummy_fe/libexpat/xmlrole.c
+DUMMY_FE_SERVER_OBJS := $(patsubst %.c,$(OUT_DIR)/%.o,$(DUMMY_FE_SERVER_SRCS))
 
 all: $(OUTPUT_FILES)
 
@@ -73,6 +86,9 @@ am_smc_test: $(AM_SMC_TEST_OBJS) libamdvr.so
 dvr_wrapper_test: $(DVR_WRAPPER_TEST_OBJS) libamdvr.so
 	$(CC) -o $(OUT_DIR)/$@ $(DVR_WRAPPER_TEST_OBJS) -L$(OUT_DIR) -lamdvr $(LDFLAGS)
 
+dummy_fe_server: $(DUMMY_FE_SERVER_OBJS)
+	$(CC) -o $(OUT_DIR)/$@ $(DUMMY_FE_SERVER_OBJS) -L$(OUT_DIR) $(LDFLAGS)
+
 install: $(OUTPUT_FILES)
 	# install folders
 	install -d -m 0755 $(STAGING_DIR)/usr/include/libdvr
@@ -89,6 +105,7 @@ install: $(OUTPUT_FILES)
 	install -m 0755 $(OUT_DIR)/am_dmx_test $(TARGET_DIR)/usr/bin
 	install -m 0755 $(OUT_DIR)/dvr_wrapper_test $(STAGING_DIR)/usr/bin
 	install -m 0755 $(OUT_DIR)/dvr_wrapper_test $(TARGET_DIR)/usr/bin
+	install -m 0755 $(OUT_DIR)/dummy_fe_server $(TARGET_DIR)/usr/bin
 	# install headers
 	install -m 0644 ./include/* $(STAGING_DIR)/usr/include/libdvr
 	install -m 0644 ./include/* $(TARGET_DIR)/usr/include/libdvr
