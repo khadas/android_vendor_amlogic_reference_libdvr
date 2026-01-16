@@ -811,6 +811,7 @@ int main(int argc, char **argv)
 
     fcntl(STDIN_FILENO, F_SETFL, fcntl(STDIN_FILENO, F_GETFL, 0) | O_NONBLOCK);
     while (running) {
+        usleep(50000);
         char* line = nonblocking_fgets(buf, sizeof(buf));
         if (line != NULL) {
             if (strncmp(line, "quit", 4) == 0) {
