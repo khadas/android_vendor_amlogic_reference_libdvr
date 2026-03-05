@@ -1,6 +1,6 @@
 OUTPUT_FILES := libamdvr.so am_fend_test am_dmx_test dvr_wrapper_test dummy_fe_server
 
-CFLAGS  := -Wall -O2 -fPIC -Iinclude -DHAVE_EXPAT_CONFIG_H -UWIN32_LEAN_AND_MEAN
+CFLAGS  := -Wall -O2 -fPIC -Iinclude -DHAVE_EXPAT_CONFIG_H -UWIN32_LEAN_AND_MEAN -D_GNU_SOURCE
 LDFLAGS := -L$(TARGET_DIR)/usr/lib -lmediahal_tsplayer -laudio_client -llog -lpthread -ldl
 OUT_DIR ?= .
 

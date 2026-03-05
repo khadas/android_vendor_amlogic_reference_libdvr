@@ -145,10 +145,13 @@ int segment_open(Segment_OpenParams_t *params, Segment_Handle_t *p_handle)
   memset(dir_name, 0, sizeof(dir_name));
   segment_get_dirname(dir_name, params->location);
 
-  ret = mkdir(dir_name, 0770);
-  if (ret == -1) {
-    DVR_WARN("mkdir of %s returns %d due to errno:%d,%s",
-        dir_name,ret,errno,strerror(errno));
+  struct stat st = {0};
+  if (stat(dir_name, &st) == -1) {
+    ret = mkdir(dir_name, 0770);
+    if (ret == -1) {
+      DVR_WARN("mkdir of %s returns %d due to errno:%d,%s",
+          dir_name,ret,errno,strerror(errno));
+    }
   }
   if (access(dir_name, F_OK) == -1) {
     DVR_ERROR("%s dir %s does not exist", __func__, dir_name);

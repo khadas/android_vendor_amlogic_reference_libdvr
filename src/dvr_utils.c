@@ -12,8 +12,6 @@
 #include <cutils/properties.h>
 #endif
 
-#define _GNU_SOURCE
-#define __USE_GNU
 #include <search.h>
 
 static struct hsearch_data  *prop_htab = NULL;

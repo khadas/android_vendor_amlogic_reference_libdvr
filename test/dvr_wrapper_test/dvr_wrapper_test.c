@@ -160,7 +160,7 @@ static int vpid=0x1fff, apid=0x1fff, vfmt=0, afmt=0;
 static int duration=60;
 static int size=1024*1024*1024;
 static int ts_src=0;
-static int pause=0;
+static int paused=0;
 
 static int mode = 0;
 static char filename[512] = { 0 };
@@ -699,7 +699,7 @@ static int start_playback(int apid, int afmt, int vpid, int vfmt)
     if (!error)
     {
        //DVR_PlaybackFlag_t play_flag = (is_timeshifting(mode))? DVR_PLAYBACK_STARTED_PAUSEDLIVE : 0;
-       DVR_PlaybackFlag_t play_flag = (pause)? DVR_PLAYBACK_STARTED_PAUSEDLIVE : 0;
+       DVR_PlaybackFlag_t play_flag = (paused)? DVR_PLAYBACK_STARTED_PAUSEDLIVE : 0;
 
        INF( "Starting playback\n");
        int time = dvr_time_getClock();
@@ -778,7 +778,7 @@ int main(int argc, char **argv)
         else if (!strncmp(argv[i], "tsin", 4))
             sscanf(argv[i], "tsin=%i", &ts_src);
         else if (!strncmp(argv[i], "pause", 5))
-            sscanf(argv[i], "pause=%i", &pause);
+            sscanf(argv[i], "pause=%i", &paused);
         else if (!strncmp(argv[i], "file", 4))
             sscanf(argv[i], "file=%s", (char *)(&filename));
         else if (!strncmp(argv[i], "recfile", 7))
@@ -842,7 +842,7 @@ int main(int argc, char **argv)
                 pfilename);
         }
         INF( "pause:%d\n",
-            pause);
+            paused);
     }
 
     if (has_recording(mode)) {

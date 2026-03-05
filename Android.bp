@@ -68,7 +68,7 @@ cc_library_shared {
         "libmediahal_tsplayer",
     ],
     cflags: [
-
+        "-D_GNU_SOURCE",
     ],
 
     // TODO: revise
@@ -141,7 +141,7 @@ cc_library_shared {
         "libmediahal_tsplayer.system",
     ],
     cflags: [
-
+        "-D_GNU_SOURCE",
     ],
 
     // TODO: revise
