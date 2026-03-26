@@ -1313,6 +1313,9 @@ static int dvr_playback_fffb_start(DVR_Playback_t *player, DVR_PlaybackSegmentIn
     if (player->fffb_ctx.speed != player->speed) {
       player->fffb_ctx.speed = player->speed;
       ret = 2;
+
+      //player/memc need speed!
+      AmTsPlayer_startFast(player->handle, (float)player->speed);
     }
   }
 
@@ -3448,6 +3451,8 @@ int dvr_playback_resume(DVR_PlaybackHandle_t handle) {
   if (player->indexer_mode) {
     dvr_indexer_playback_fffb_stop(&player->fffb_ctx);
     player->fffb_started = 0;
+
+    AmTsPlayer_stopFast(player->handle);
   }
 
   if (dvr_playback_check_limit(handle)) {
@@ -4304,9 +4309,14 @@ static int _dvr_playback_fffb_replay_ext(DVR_PlaybackHandle_t handle, int indexe
     //if set flag is pause live, we need set trick mode
     //playback_device_trick_mode(player->handle, 1);
   }
+#if 0
   //fffb mode need stop fast;
   DVR_PB_INFO("stop fast");
   AmTsPlayer_stopFast(player->handle);
+#else
+  //player/memc need speed!
+  AmTsPlayer_startFast(player->handle, (float)player->speed);
+#endif
   return 0;
 }
 
