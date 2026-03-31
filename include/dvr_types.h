@@ -152,6 +152,7 @@ typedef enum {
   DVR_VIDEO_FORMAT_AVS3,   /**< AVS3*/
   DVR_VIDEO_FORMAT_H266,   /**< H266*/
   DVR_VIDEO_FORMAT_AVS2,   /**< AVS2*/
+  DVR_VIDEO_FORMAT_AVS,    /**< AVS*/
 } DVR_VideoFormat_t;
 
 /**Audio format.*/
