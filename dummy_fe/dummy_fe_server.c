@@ -217,6 +217,14 @@ static void start_element(void *data, const char *element, const char **attr) {
                 fe->tp_list[tp_cnt].delivery_system = SYS_DVBS;
             } else if (!strcmp(attr[i+1], "DVBS2")) {
                 fe->tp_list[tp_cnt].delivery_system = SYS_DVBS2;
+            } else if (!strcmp(attr[i+1], "ATSC")) {
+                fe->tp_list[tp_cnt].delivery_system = SYS_ATSC;
+            } else if (!strcmp(attr[i+1], "ISDBC")) {
+                fe->tp_list[tp_cnt].delivery_system = SYS_ISDBC;
+            } else if (!strcmp(attr[i+1], "ISDBS")) {
+                fe->tp_list[tp_cnt].delivery_system = SYS_ISDBS;
+            } else if (!strcmp(attr[i+1], "ISDBT")) {
+                fe->tp_list[tp_cnt].delivery_system = SYS_ISDBT;
             } else {
                 ERR("unsupported delivery system, %s\n", attr[i+1]);
             }
@@ -333,6 +341,14 @@ static int dummy_fe_json_parse(FILE *fp)
             fe->tp_list[i].delivery_system = SYS_DVBS;
         } else if (!strcmp(delivery, "DVBS2")) {
             fe->tp_list[i].delivery_system = SYS_DVBS2;
+        } else if (!strcmp(delivery, "ATSC")) {
+            fe->tp_list[i].delivery_system = SYS_ATSC;
+        } else if (!strcmp(delivery, "ISDBC")) {
+            fe->tp_list[i].delivery_system = SYS_ISDBC;
+        } else if (!strcmp(delivery, "ISDBS")) {
+            fe->tp_list[i].delivery_system = SYS_ISDBS;
+        } else if (!strcmp(delivery, "ISDBT")) {
+            fe->tp_list[i].delivery_system = SYS_ISDBT;
         } else {
             ERR("unsupported delivery system, %s\n", delivery_system->valuestring);
             continue;
