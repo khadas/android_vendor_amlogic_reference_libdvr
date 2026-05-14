@@ -19,42 +19,6 @@ typedef struct {
   uint64_t          id;                                   /**< DVR Segment id*/
 } DVR_SegmentFile_t;
 
-#ifdef _GNU_SOURCE
-static int my_statx(int dirfd, const char *pathname, int flags,
-                    unsigned int mask, struct statx *statxbuf) {
-  return syscall(__NR_statx, dirfd, pathname, flags, mask, statxbuf);
-}
-#endif
-
-static int dvr_is_directory(const char *location)
-{
-#ifdef _GNU_SOURCE
-  /*opt*/
-  {
-    struct statx stx;
-
-    if (my_statx(AT_FDCWD, location, AT_STATX_DONT_SYNC, STATX_TYPE, &stx) == 0) {
-      if (stx.stx_mask & STATX_TYPE) {
-        //DVR_INFO("xxx statx is_dir:%d", S_ISDIR(stx.stx_mode));
-        return S_ISDIR(stx.stx_mode);
-      }
-    }
-  }
-#endif
-
-  {
-    struct stat statbuf;
-
-    if (stat(location, &statbuf) != 0)
-      return 0;
-
-    return S_ISDIR(statbuf.st_mode);
-  }
-
-  return 0;
-}
-
-
 void *dvr_segment_thread(void *arg)
 {
   int ret;
@@ -193,10 +157,6 @@ int dvr_segment_get_list(const char *location, uint32_t *p_segment_nb, uint64_t 
   char cmd[DVR_MAX_LOCATION_SIZE + 64];
 
   DVR_RETURN_IF_FALSE(location);
-
-  /*Ignore non-libdvr recordings*/
-  if (dvr_is_directory(location))
-    return DVR_FAILURE;
 
   DVR_RETURN_IF_FALSE(p_segment_nb);
   DVR_RETURN_IF_FALSE(pp_segment_ids);
