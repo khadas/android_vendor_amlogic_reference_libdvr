@@ -3142,9 +3142,11 @@ int dvr_playback_stop(DVR_PlaybackHandle_t handle, DVR_Bool_t clear) {
   if (player->has_audio) {
     AmTsPlayer_resumeAudioDecoding(player->handle);
   }
+  if (player->play_flag & DVR_PLAYBACK_FLAG_HIDEVIDEO_ON_STOP) {
+    AmTsPlayer_hideVideo(player->handle);
+  }
   if (player->has_video) {
     player->has_video = DVR_FALSE;
-    AmTsPlayer_hideVideo(player->handle);
     AmTsPlayer_stopVideoDecoding(player->handle);
   }
   if (player->has_audio) {

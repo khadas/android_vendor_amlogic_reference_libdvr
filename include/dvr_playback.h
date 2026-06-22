@@ -70,6 +70,7 @@ typedef enum
   DVR_PLAYBACK_STARTED_PAUSEDLIVE = (1 << 0), /**< dvr play stat,need change to pause state if set */
   DVR_PLAYBACK_FLAG_INDEXED       = (1 << 1), /**<  */
   DVR_PLAYBACK_FLAG_BLOCKDEC      = (1 << 2), /**<  */
+  DVR_PLAYBACK_FLAG_HIDEVIDEO_ON_STOP = (1 << 3), /**<  */
 } DVR_PlaybackFlag_t;
 
 /**\brief playback speed mode*/
