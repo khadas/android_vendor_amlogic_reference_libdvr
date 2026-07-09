@@ -212,10 +212,25 @@ int dvr_prop_write(const char *name, char *value)
 int dvr_prop_read_int(const char *name, int def)
 {
   char buf[16] = {0};
-  if (dvr_prop_read(name,buf,sizeof(buf)) == DVR_SUCCESS) {
-    return atoi(buf);
+  if (dvr_prop_read(name, buf, sizeof(buf)) != DVR_SUCCESS) {
+      return def;
   }
-  return def;
+
+  char *endptr;
+  errno = 0;
+  long val = strtol(buf, &endptr, 0);
+
+  if (errno == ERANGE || endptr == buf || *endptr != '\0') {
+      DVR_ERROR("Failed to parse integer from property '%s': value='%s'", name, buf);
+      return def;
+  }
+
+  if (val < INT_MIN || val > INT_MAX) {
+      DVR_ERROR("Property '%s' value %ld out of int range", name, val);
+      return def;
+  }
+
+  return (int)val;
 }
 
 #define NSEC_PER_SEC 1000000000L
